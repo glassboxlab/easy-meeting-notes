@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17171a">
+<title>Meeting Notes</title>
+<style>
+  :root {
+    --bg: #f7f6f3; --panel: #ffffff; --line: #e6e4df; --text: #1f1e1c; --muted: #75726b;
+    --accent: #2f6fde; --accent-soft: #e8f0fd; --red: #d6453d; --red-soft: #fdecea;
+    --green: #2e8b57; --me: #2f6fde; --others: #8a5a00; --shadow: 0 8px 30px rgba(0,0,0,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17171a; --panel: #1f1f23; --line: #303036; --text: #ececec; --muted: #9a9aa3;
+      --accent: #7aa7ff; --accent-soft: #263350; --red: #ff6b61; --red-soft: #40211f;
+      --green: #5fd08f; --me: #7aa7ff; --others: #e0b060; --shadow: 0 8px 30px rgba(0,0,0,.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    background: var(--bg); color: var(--text); display: flex;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Sidebar */
+  aside { width: 350px; flex: none; border-right: 1px solid var(--line); background: var(--panel);
+    display: flex; flex-direction: column; height: 100%; }
+  .top { padding: 14px 14px 10px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 10px; }
+  .brand h1 { font-size: 17px; margin: 0; }
+  .ghost { border: 0; background: transparent; border-radius: 7px; padding: 5px 9px; color: var(--muted); }
+  .ghost:hover, .ghost.on { background: var(--bg); color: var(--text); }
+  .recorder { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; margin-bottom: 10px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  .recorder.recording { border-color: var(--red); background: var(--red-soft); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .recorder.idle .dot { background: var(--green); }
+  .recorder.recording .dot { background: var(--red); animation: pulse 1.2s infinite; }
+  .recorder.transcribing .dot { background: var(--accent); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .recorder .what { flex: 1; min-width: 0; line-height: 1.3; }
+  .recorder .what b { display: block; font-size: 14px; }
+  .recorder .what span { font-size: 12.5px; color: var(--muted); }
+  .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 5px 12px; font-size: 13.5px; white-space: nowrap; }
+  a.btn, a.btn:visited { color: var(--text); }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+  .btn.quiet-danger:hover { border-color: var(--red); color: var(--red); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .search { position: relative; }
+  .search input { width: 100%; padding: 8px 30px 8px 11px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--bg); outline: none; }
+  .search input:focus { border-color: var(--accent); }
+  .search kbd { position: absolute; right: 9px; top: 8px; font: 12px ui-monospace, monospace; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+  .tabs { display: flex; gap: 4px; margin-top: 10px; }
+  .tabs button { flex: 1; border: 0; background: transparent; padding: 6px; border-radius: 7px; color: var(--muted); font-size: 14px; }
+  .tabs button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .count { font-size: 12px; background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 0 7px; margin-left: 4px; }
+  .tabs button.on .count { background: var(--accent); color: #fff; }
+  .list { overflow-y: auto; flex: 1; padding-bottom: env(safe-area-inset-bottom); }
+  .month { padding: 14px 16px 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .item { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 10px 16px; border-left: 3px solid transparent; }
+  .item:hover { background: var(--bg); }
+  .item.on { background: var(--accent-soft); border-left-color: var(--accent); }
+  .item .when { font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+  .item .name { font-weight: 600; margin: 1px 0; }
+  .item .gist { font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .badge { font-size: 12px; background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 0 7px; white-space: nowrap; }
+
+  /* Main */
+  main { flex: 1; overflow-y: auto; height: 100%; scroll-behavior: smooth; }
+  .page { max-width: 800px; margin: 0 auto; padding: 32px 40px 90px; }
+  .back { display: none; }
+  h2.title { font-size: 25px; margin: 0 0 4px; line-height: 1.3; }
+  h2.title button { font-size: 14px; vertical-align: middle; opacity: 0; }
+  h2.title:hover button, h2.title button:focus-visible { opacity: 1; }
+  .meta { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .tools .spacer { flex: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+  .chip { border: 1px solid var(--line); background: transparent; border-radius: 14px; padding: 1px 10px; font-size: 13px; color: var(--others); }
+  .chip:hover { border-color: currentColor; }
+  .chip.me { color: var(--me); }
+  .page h2.section { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 34px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); scroll-margin-top: 16px; }
+  .page h3 { font-size: 16px; margin: 20px 0 6px; }
+  .page ul { margin: 0; padding-left: 20px; }
+  .page li { margin: 3px 0; }
+  .page blockquote { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  label.task { display: flex; gap: 9px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
+  label.task input { margin-top: 5px; width: 15px; height: 15px; accent-color: var(--accent); flex: none; }
+  label.task.done span { color: var(--muted); text-decoration: line-through; }
+  .turn { display: grid; grid-template-columns: 64px 1fr; gap: 10px; margin: 12px 0; }
+  .turn time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 3px; }
+  .turn b { display: block; font-size: 13px; color: var(--others); }
+  .turn.me b { color: var(--me); }
+  .group { margin-bottom: 22px; }
+  .group button.from { border: 0; background: transparent; padding: 0; font-weight: 600; }
+  .group button.from:hover { color: var(--accent); }
+  .group .when { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .link { border: 0; background: transparent; color: var(--accent); font-size: 14px; padding: 0; }
+  mark { background: #ffe58a; color: #1f1e1c; border-radius: 2px; }
+  .empty { color: var(--muted); text-align: center; padding: 60px 30px; }
+  .welcome { max-width: 520px; margin: 40px auto; }
+  .welcome h2 { font-size: 22px; margin-bottom: 6px; }
+  .welcome ol { padding-left: 20px; } .welcome li { margin: 8px 0; }
+
+  .alerts:empty { display: none; }
+  .alert { border: 1px solid var(--line); border-left: 4px solid #d99a00; background: var(--panel); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 10px; font-size: 14px; }
+  .alert.error { border-left-color: var(--red); }
+  .alert b { display: block; }
+  .alert span { color: var(--muted); }
+  .alerts { margin-bottom: 18px; }
+  button.time { border: 0; background: transparent; padding: 3px 0 0; color: var(--muted); font: 12px ui-monospace, monospace;
+    text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
+  button.time:hover, button.time.playing { color: var(--accent); }
+  button.time::before { content: "▶ "; opacity: 0; }
+  button.time:hover::before, button.time.playing::before { opacity: 1; }
+  button.time.playing::before { content: "■ "; }
+  .due { font-size: 12px; border-radius: 10px; padding: 0 7px; margin-left: 6px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  .due.late { background: var(--red-soft); color: var(--red); }
+  .filters { display: flex; gap: 6px; margin-bottom: 18px; }
+  .filters button { border: 1px solid var(--line); background: transparent; border-radius: 14px; padding: 2px 12px; font-size: 13.5px; color: var(--muted); }
+  .filters button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+  /* Settings */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin: 14px 0 22px; }
+  .setting { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 13px 16px; border-top: 1px solid var(--line); }
+  .setting:first-child { border-top: 0; }
+  .setting.block { display: block; }
+  .setting b { display: block; font-weight: 600; }
+  .setting small { color: var(--muted); font-size: 13px; display: block; }
+  .setting input[type=number] { width: 76px; }
+  .setting input[type=text], .setting input[type=number], .setting select, .setting textarea {
+    padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .setting textarea { width: 100%; min-height: 70px; margin-top: 8px; resize: vertical; }
+  .switch { appearance: none; width: 42px; height: 25px; border-radius: 13px; background: var(--line); position: relative; flex: none; cursor: pointer; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+  .switch:checked { background: var(--accent); } .switch:checked::after { left: 20px; }
+  .label { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 26px; }
+
+  /* Dialog and toast */
+  .veil { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 20px; }
+  .dialog { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 20px; width: 100%; max-width: 400px; }
+  .dialog h3 { margin: 0 0 6px; font-size: 17px; } .dialog p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .dialog input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); margin-bottom: 14px; }
+  .dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+  #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+    padding: 8px 16px; border-radius: 20px; font-size: 14px; box-shadow: var(--shadow); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+  #toast.show { opacity: 1; }
+
+  @media (max-width: 760px) {
+    aside { width: 100%; border-right: 0; padding-top: env(safe-area-inset-top); }
+    main { display: none; padding-top: env(safe-area-inset-top); }
+    body.detail aside { display: none; } body.detail main { display: block; }
+    .page { padding: 12px 18px calc(70px + env(safe-area-inset-bottom)); }
+    .back { display: block; border: 0; background: transparent; color: var(--accent); padding: 8px 0 14px; font-size: 16px; }
+    .search input { font-size: 16px; } .search kbd { display: none; }
+    .turn { grid-template-columns: 1fr; gap: 0; }
+    label.task input { width: 20px; height: 20px; margin-top: 2px; }
+    h2.title button { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <div class="top">
+    <div class="brand">
+      <h1>Meeting Notes</h1>
+      <button class="ghost" id="tab-settings" title="Settings">⚙ Settings</button>
+    </div>
+    <div class="recorder" id="recorder">
+      <span class="dot"></span>
+      <div class="what"><b id="state">Checking…</b><span id="substate"></span></div>
+      <button class="btn" id="record" hidden></button>
+    </div>
+    <div class="search">
+      <input type="search" id="search" placeholder="Search all meetings" autocomplete="off" aria-label="Search all meetings">
+      <kbd>/</kbd>
+    </div>
+    <div class="tabs">
+      <button id="tab-meetings" class="on">Meetings</button>
+      <button id="tab-actions">To do<span class="count" id="todo-count" hidden></span></button>
+    </div>
+  </div>
+  <div class="list" id="list"></div>
+</aside>
+<main><div class="page"><button class="back" id="back">‹ Meetings</button><div class="alerts" id="alerts"></div><div id="page"></div></div></main>
+<div id="toast" role="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let meetings = [], current = null, selected = null, view = "meetings", showDone = false, query = "";
+let config = {}, lastState = "", onlyMine = false, player = null;
+
+const escapeHtml = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+// A stable colour per speaker name, so several named people are easy to tell apart.
+const hue = name => `hsl(${[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)} 55% 50%)`;
+const isMe = name => name === (config.myName || "Me");
+function inline(text) {
+  let html = escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  if (query) {
+    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    html = html.replace(/>[^<]*|^[^<]+/g, part => part.replace(pattern, m => `<mark>${m}</mark>`));
+  }
+  return html;
+}
+async function api(path, body) {
+  const response = await fetch(path, body ? {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  } : undefined);
+  return response.json();
+}
+function toast(message) {
+  $("toast").textContent = message;
+  $("toast").classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => $("toast").classList.remove("show"), 2200);
+}
+const day = m => new Date(m.date + "T12:00").toLocaleDateString(undefined, {weekday: "short", month: "short", day: "numeric"});
+const when = m => [day(m), m.start, m.minutes ? m.minutes + " min" : ""].filter(Boolean).join(" · ");
+const openCount = m => m.actions.filter(a => !a.done).length;
+const seconds = text => text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+const clock = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+/* An in-page dialog; resolves to the entered text (or true), or null when cancelled. */
+function ask({title, text = "", value, ok = "Save", danger = false}) {
+  return new Promise(resolve => {
+    const veil = document.createElement("div");
+    veil.className = "veil";
+    veil.innerHTML = `<form class="dialog" role="dialog" aria-modal="true"><h3>${escapeHtml(title)}</h3>
+      ${text ? `<p>${escapeHtml(text)}</p>` : ""}
+      ${value === undefined ? "" : `<input value="${escapeHtml(value)}" aria-label="${escapeHtml(title)}">`}
+      <div class="buttons"><button type="button" class="btn" data-cancel>Cancel</button>
+      <button class="btn ${danger ? "danger" : "primary"}">${escapeHtml(ok)}</button></div></form>`;
+    const input = veil.querySelector("input");
+    const close = result => { veil.remove(); document.removeEventListener("keydown", onKey); resolve(result); };
+    const onKey = event => { if (event.key === "Escape") close(null); };
+    veil.addEventListener("click", event => { if (event.target === veil || event.target.dataset.cancel !== undefined) close(null); });
+    veil.querySelector("form").addEventListener("submit", event => {
+      event.preventDefault();
+      close(input ? input.value.trim() || null : true);
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(veil);
+    (input || veil.querySelector(".btn:last-child")).focus();
+    input?.select();
+  });
+}
+
+const dueOf = text => (text.match(/\(due (\d{4}-\d{2}-\d{2})\)/) || [])[1] || "";
+const today = () => new Date().toLocaleDateString("en-CA");
+function task(id, action) {
+  const due = dueOf(action.text);
+  const text = due ? action.text.replace(/\s*\(due \d{4}-\d{2}-\d{2}\)/, "") : action.text;
+  const label = due && new Date(due + "T12:00").toLocaleDateString(undefined, {month: "short", day: "numeric"});
+  return `<label class="task ${action.done ? "done" : ""}">
+    <input type="checkbox" data-id="${escapeHtml(id)}" data-line="${action.line}" ${action.done ? "checked" : ""}>
+    <span>${inline(text)}${onlyMine && ownerOf(action.text) === "none" ? `<span class="due" style="background:transparent;border:1px solid var(--line);color:var(--muted)">no owner</span>` : ""}${due ? `<span class="due ${!action.done && due < today() ? "late" : ""}">due ${label}</span>` : ""}</span></label>`;
+}
+/* Whose an item is: "mine" when the owner (before the first colon, or "Name to ...") is one
+   of my names, "none" when no owner is written, else "other". */
+function ownerOf(text) {
+  const names = [config.myName || "Me", "Me", ...(config.myAliases || "").split(",")].map(n => n.trim().toLowerCase()).filter(Boolean);
+  const isMe = owner => owner.split(/\s*(?:,|&| and |\/)\s*/).some(part => names.includes(part) || names.includes(part.split(" ")[0]));
+  const colon = text.match(/^([^:]{1,40}):\s/);
+  if (colon) return isMe(colon[1].toLowerCase()) ? "mine" : "other";
+  const to = text.match(/^(\S+(?: \S+)?) to \S/);
+  if (to && isMe(to[1].toLowerCase())) return "mine";
+  if (to && /^[A-Z]/.test(to[1]) && !/^(How|What|Try|Need|Plan|Ask|Talk|Go|Want)\b/.test(to[1])) return "other";
+  return "none";
+}
+const isMine = text => ownerOf(text) !== "other";
+
+function renderList() {
+  const total = meetings.reduce((n, m) => n + openCount(m), 0);
+  $("todo-count").hidden = !total;
+  $("todo-count").textContent = total;
+  const list = $("list");
+  if (!meetings.length) {
+    list.innerHTML = `<div class="empty">${query ? "No meeting mentions “" + escapeHtml(query) + "”." : "No meetings yet."}</div>`;
+    return;
+  }
+  let html = "", month = "";
+  for (const m of meetings) {
+    const label = new Date(m.date + "T12:00").toLocaleDateString(undefined, {month: "long", year: "numeric"});
+    if (label !== month) { month = label; html += `<div class="month">${label}</div>`; }
+    const open = openCount(m);
+    const gist = m.snippet ? "…" + m.snippet + "…" : (m.summary[0] || (m.words ? `${m.words} words, no notes yet` : ""));
+    html += `<button class="item ${m.id === selected && view === "meetings" ? "on" : ""}" data-open="${escapeHtml(m.id)}">
+      <div class="when"><span>${when(m)}</span>${open ? `<span class="badge">${open} to do</span>` : ""}</div>
+      <div class="name">${escapeHtml(m.name)}</div>
+      <div class="gist">${inline(gist)}</div></button>`;
+  }
+  list.innerHTML = html;
+}
+
+function renderMeeting(m) {
+  current = m;
+  const lines = m.text.split("\n");
+  const details = [day(m), m.start && m.start + "–" + m.end, m.minutes && m.minutes + " min",
+    m.words && m.words.toLocaleString() + " words", m.source !== "recorder" && "imported from " + m.source];
+  let html = `<h2 class="title">${escapeHtml(m.name)} <button class="ghost" data-do="rename" title="Rename this meeting">✎ Rename</button></h2>
+    <div class="meta">${details.filter(Boolean).join(" · ")}</div>
+    <div class="tools">
+      ${m.has_notes ? `<button class="btn" data-do="copy-notes">Copy notes</button>` : ""}
+      ${m.words ? `<button class="btn" data-do="copy-transcript">Copy transcript</button>` : ""}
+      ${!m.has_notes && m.words ? `<button class="btn primary" data-do="notes">Write notes with Claude</button>` : ""}
+      ${m.has_notes && m.words ? `<button class="btn" data-do="jump">Jump to transcript ↓</button>` : ""}
+      <span class="spacer"></span>
+      <button class="btn" data-do="reveal" title="Show the file in Finder">Show file</button>
+      ${config.github ? `<a class="btn" style="text-decoration:none" target="_blank" rel="noopener"
+        href="${escapeHtml(config.github)}/${m.id.split("/").map(encodeURIComponent).join("/")}">GitHub ↗</a>` : ""}
+      <button class="btn quiet-danger" data-do="delete">Delete</button>
+    </div>`;
+  if (m.speakers.length) {
+    html += `<div class="chips">Speakers:${m.speakers.map(name => `<button class="chip ${isMe(name) ? "me" : ""}"
+      style="${isMe(name) ? "" : "color:" + hue(name)}" data-speaker="${escapeHtml(name)}" title="Rename this speaker everywhere in this meeting">${escapeHtml(name)} ✎</button>`).join("")}</div>`;
+  }
+  let i = lines[0] === "---" ? lines.indexOf("---", 1) + 1 : 0, inList = false, spoken = false;
+  const closeList = () => { if (inList) { html += "</ul>"; inList = false; } };
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === "## Transcript") spoken = true;
+    const turn = line.match(/^\*\*\[([\d:]+)\] ([^*]+):\*\* (.*)$/) || (spoken && line.match(/^\*\*()([^*]+):\*\* (.*)$/));
+    const box = line.match(/^\s*- \[([ xX])\]\s+(.*)$/);
+    if (box) { closeList(); html += task(m.id, {line: i, text: box[2], done: box[1] !== " "}); }
+    else if (/^\s*- /.test(line)) {
+      const depth = Math.floor(line.search(/\S/) / 2);
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li style="margin-left:${depth * 14}px">${inline(line.trim().slice(2))}</li>`;
+    } else {
+      if (turn) {
+        closeList();
+        html += `<div class="turn ${isMe(turn[2]) ? "me" : ""}" style="${isMe(turn[2]) ? "" : "--others:" + hue(turn[2])}">
+          ${m.audio && turn[1] ? `<button class="time" data-play="${seconds(turn[1])}" title="Play from here">${turn[1]}</button>` : `<time>${turn[1]}</time>`}
+          <div><b>${escapeHtml(turn[2])}</b>${inline(turn[3])}</div></div>`;
+      } else if (line.startsWith("### ")) { closeList(); html += `<h3>${inline(line.slice(4))}</h3>`; }
+      else if (line.startsWith("## ")) {
+        closeList();
+        html = html.replace(/<h2 class="section"[^>]*>[^<]*<\/h2>$/, "");  // drop a heading with nothing under it
+        html += `<h2 class="section" id="s-${line.slice(3).toLowerCase()}">${inline(line.slice(3))}</h2>`;
+      }
+      else if (line.startsWith("# ")) continue;
+      else if (line.startsWith("> ")) { closeList(); html += `<blockquote>${inline(line.slice(2))}</blockquote>`; }
+      else if (line.trim()) { html += `<p>${inline(line)}</p>`; }
+      else closeList();
+    }
+  }
+  closeList();
+  $("page").innerHTML = html;
+}
+
+function renderActions() {
+  const keep = a => (showDone || !a.done) && (!onlyMine || isMine(a.text));
+  const total = meetings.reduce((n, m) => n + m.actions.filter(a => !a.done && (!onlyMine || isMine(a.text))).length, 0);
+  let html = `<div class="row"><h2 class="title">To do</h2>
+    <button class="link" id="toggle-done">${showDone ? "Hide completed" : "Show completed"}</button></div>
+    <div class="meta">${total} open action item${total === 1 ? "" : "s"}${onlyMine ? " for you" : " from your meetings"}. Tick one when it is done.</div>
+    <div class="filters"><button data-filter="all" class="${onlyMine ? "" : "on"}">Everyone</button>
+      <button data-filter="mine" class="${onlyMine ? "on" : ""}">Only mine</button></div>`;
+  const dated = meetings.flatMap(m => m.actions.filter(a => keep(a) && dueOf(a.text)).map(a => ({m, a})))
+    .sort((x, y) => dueOf(x.a.text).localeCompare(dueOf(y.a.text)));
+  if (dated.length) {
+    html += `<div class="group"><h3 style="margin-top:0">By due date</h3>${dated.map(({m, a}) => task(m.id, a) +
+      `<div class="when" style="margin:-4px 0 6px 24px"><button class="from" style="font-weight:400" data-open="${escapeHtml(m.id)}">${escapeHtml(m.name)}</button></div>`).join("")}</div>`;
+  }
+  const groups = meetings.map(m => ({m, items: m.actions.filter(a => keep(a) && !dueOf(a.text))}))
+    .filter(g => g.items.length)
+    .map(g => onlyMine ? {...g, items: [...g.items].sort((x, y) => (ownerOf(x.text) === "mine" ? 0 : 1) - (ownerOf(y.text) === "mine" ? 0 : 1))} : g);
+  if (onlyMine) html += `<div class="meta">Yours first, then items where the notes name no owner.</div>`;
+  if (dated.length && groups.length) html += `<h3>No due date</h3>`;
+  if (!groups.length && !dated.length) html += `<div class="empty">${onlyMine ? "Nothing assigned to you. Add the names people use for you in Settings if this looks wrong." : "Nothing to do."}</div>`;
+  for (const {m, items} of groups) {
+    html += `<div class="group"><button class="from" data-open="${escapeHtml(m.id)}">${escapeHtml(m.name)}</button>
+      <div class="when">${when(m)}</div>${items.map(a => task(m.id, a)).join("")}</div>`;
+  }
+  $("page").innerHTML = html;
+}
+
+const LANGUAGES = {auto: "Detect automatically", en: "English", zh: "Chinese", es: "Spanish", fr: "French", de: "German", ja: "Japanese", ko: "Korean"};
+function renderSettings() {
+  const toggle = (key, title, hint) => `<label class="setting"><span><b>${title}</b><small>${hint}</small></span>
+    <input class="switch" type="checkbox" data-setting="${key}" ${config[key] ? "checked" : ""}></label>`;
+  $("page").innerHTML = `<h2 class="title">Settings</h2>
+    <div class="meta">Changes are saved as you make them and apply from the next meeting.</div>
+    <div class="label">Recording</div><div class="card">
+      ${toggle("autoDetect", "Notice meetings automatically", "Watches for Zoom, Teams, a browser call or any app that starts using the microphone.")}
+      ${toggle("askBeforeRecording", "Ask before recording", "Shows a card in the corner of the screen with Record now and Don't record.")}
+      <label class="setting"><span><b>Record if I don't answer</b><small>Seconds to wait before recording starts by itself. 0 waits for your click.</small></span>
+        <input type="number" min="0" max="600" data-setting="promptCountdownSeconds" value="${config.promptCountdownSeconds}"></label>
+    </div>
+    <div class="label">Transcript</div><div class="card">
+      <label class="setting"><span><b>Language</b><small>Pick one if automatic detection gets it wrong.</small></span>
+        <select data-setting="language">${Object.entries(LANGUAGES).map(([code, name]) =>
+          `<option value="${code}" ${config.language === code ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+      <label class="setting"><span><b>Your name in transcripts</b><small>Shown on the lines you say.</small></span>
+        <input type="text" data-setting="myName" value="${escapeHtml(config.myName || "Me")}" style="width:150px"></label>
+      <label class="setting"><span><b>Other names for you</b><small>How others refer to you in action items, separated by commas. Used by "Only mine".</small></span>
+        <input type="text" data-setting="myAliases" value="${escapeHtml(config.myAliases || "")}" placeholder="Sam, Sam Lee" style="width:150px"></label>
+      <label class="setting block"><b>Names and terms to spell correctly</b>
+        <small>People, projects and jargon that come up in your meetings, separated by commas.</small>
+        <textarea data-setting="initialPrompt" placeholder="Priya, Northwind, Kubernetes">${escapeHtml(config.initialPrompt || "")}</textarea></label>
+    </div>
+    <div class="label">Notes and storage</div><div class="card">
+      ${toggle("summarize", "Write notes with Claude", "Adds a title, summary, decisions and action items. The transcript text is sent to Anthropic for this.")}
+      ${toggle("pushToGitHub", "Back up to GitHub", "Pushes each transcript to your private repository. Audio is never uploaded.")}
+      <label class="setting"><span><b>Keep audio for</b><small>Days before recordings are deleted from this Mac. Transcripts are kept.</small></span>
+        <input type="number" min="1" max="365" data-setting="keepAudioDays" value="${config.keepAudioDays}"></label>
+    </div>
+    <div class="label">How it works</div><div class="card"><div class="setting block">
+      <small>When a meeting starts, a card asks whether to record. During the meeting the menu bar icon is red.
+      About a minute after the meeting ends, the transcript and notes appear here. In Zoom, the other speakers are
+      named when the meeting window shows who is talking (speaker view works best); in
+      Google Meet or Teams, turn on live captions. Meetings on your calendar get the event's title. Click a speaker chip in any
+      meeting to correct a name.</small></div></div>`;
+}
+
+function renderWelcome() {
+  $("page").innerHTML = `<div class="welcome"><h2>No meetings yet</h2>
+    <p class="meta">This page fills in by itself.</p><ol>
+    <li>Join a meeting in Zoom, Teams, or a browser.</li>
+    <li>Click <b>Record now</b> on the card that appears in the corner of the screen.</li>
+    <li>About a minute after the meeting ends, the transcript and notes show up here.</li></ol>
+    <p class="meta">To record something right now, use the <b>Record</b> button on the left.</p></div>`;
+}
+
+async function renderPage() {
+  for (const name of ["meetings", "actions", "settings"]) $("tab-" + name).classList.toggle("on", view === name);
+  renderList();
+  if (view === "actions") return renderActions();
+  if (view === "settings") return renderSettings();
+  if (!selected || !meetings.some(m => m.id === selected)) selected = meetings[0]?.id || null;
+  renderList();
+  if (!selected) {
+    if (query) $("page").innerHTML = `<div class="empty">No results.</div>`; else renderWelcome();
+    return;
+  }
+  renderMeeting(await api("/api/meeting?id=" + encodeURIComponent(selected)));
+}
+
+async function load() {
+  meetings = await api("/api/meetings" + (query ? "?q=" + encodeURIComponent(query) : ""));
+  await renderPage();
+}
+
+async function alerts() {
+  const list = await api("/api/health").catch(() => []);
+  $("alerts").innerHTML = list.map(w => `<div class="alert ${w.level}"><b>${escapeHtml(w.title)}</b>
+    ${w.detail ? `<span>${escapeHtml(w.detail)}</span>` : ""}</div>`).join("");
+}
+
+async function status() {
+  const s = await api("/api/status").catch(() => null);
+  const box = $("recorder");
+  let state, sub, kind;
+  if (!s) { state = "Dashboard is offline"; sub = "The background service is not answering."; kind = "off"; }
+  else if (!s.app_running) { state = "Recorder is not running"; sub = "Open MeetingTranscriber from Applications."; kind = "off"; }
+  else if (s.recording) { state = `Recording ${s.app || ""}`.trim(); sub = clock(s.seconds); kind = "recording"; }
+  else if (s.transcribing) { state = "Writing up the last meeting"; sub = "Transcript and notes appear in about a minute."; kind = "transcribing"; }
+  else { state = "Ready"; sub = config.autoDetect === false ? "Automatic detection is off." : "Waiting for your next meeting."; kind = "idle"; }
+  box.className = "recorder " + kind;
+  $("state").textContent = state;
+  $("substate").textContent = sub;
+  $("record").hidden = !s || !s.app_running;
+  $("record").textContent = s?.recording ? "Stop" : "Record";
+  $("record").className = "btn" + (s?.recording ? " danger" : "");
+  $("record").dataset.action = s?.recording ? "stop" : "start";
+  if (lastState === "transcribing" && kind === "idle") { await load(); alerts(); toast("New meeting added"); }
+  lastState = kind;
+}
+
+function section(text, from, to) {
+  const start = text.indexOf(from);
+  if (start < 0) return "";
+  const end = to ? text.indexOf(to, start) : -1;
+  return text.slice(start + from.length, end < 0 ? undefined : end).trim();
+}
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(what + " copied"); }
+  catch { toast("Could not copy"); }
+}
+
+const actions = {
+  async rename() {
+    const title = await ask({title: "Rename meeting", value: current.name});
+    if (title && !(await api("/api/rename", {id: current.id, title})).error) { await load(); toast("Renamed"); }
+  },
+  "copy-notes": () => copy(section(current.text, "## Notes", "## Transcript"), "Notes"),
+  "copy-transcript": () => copy(current.text.includes("## Transcript") ? section(current.text, "## Transcript")
+    : current.text.split("\n").filter(l => /^\*\*.+:\*\* /.test(l)).join("\n\n"), "Transcript"),
+  jump: () => $("s-transcript")?.scrollIntoView(),
+  reveal: () => api("/api/reveal", {id: current.id}),
+  async notes(button) {
+    button.disabled = true;
+    button.textContent = "Writing notes… about 30 seconds";
+    const result = await api("/api/notes", {id: current.id}).catch(() => ({error: "The request failed."}));
+    if (result.error) { toast(result.error); button.disabled = false; button.textContent = "Write notes with Claude"; return; }
+    await load();
+    toast("Notes added");
+  },
+  async delete() {
+    const sure = await ask({title: "Delete this meeting?", ok: "Delete", danger: true,
+      text: `“${current.name}” will be removed here and from GitHub. Older versions stay in the repository's history.`});
+    if (!sure) return;
+    await api("/api/delete", {id: current.id});
+    selected = null;
+    document.body.classList.remove("detail");
+    await load();
+    toast("Meeting deleted");
+  },
+};
+
+document.addEventListener("click", async event => {
+  const target = event.target.closest("button, a");
+  if (!target) return;
+  const open = target.closest("[data-open]");
+  if (open) {
+    selected = open.dataset.open; view = "meetings"; document.body.classList.add("detail");
+    await renderPage(); document.querySelector("main").scrollTop = 0; return;
+  }
+  if (target.dataset.do) return actions[target.dataset.do](target);
+  if (target.dataset.filter) { onlyMine = target.dataset.filter === "mine"; return renderActions(); }
+  if (target.dataset.play !== undefined) {
+    const playing = target.classList.contains("playing");
+    player?.pause();
+    document.querySelectorAll("button.time.playing").forEach(b => b.classList.remove("playing"));
+    if (playing) return;
+    player = new Audio(`/api/audio?id=${encodeURIComponent(current.id)}&t=${Math.max(0, Number(target.dataset.play) - 1)}`);
+    player.onended = () => target.classList.remove("playing");
+    player.onerror = () => { target.classList.remove("playing"); toast("The audio for this meeting is no longer kept"); };
+    target.classList.add("playing");
+    player.play().catch(() => {});
+    return;
+  }
+  if (target.dataset.speaker) {
+    const from = target.dataset.speaker;
+    const to = await ask({title: "Rename speaker", value: from, text: "Changes this name on every line in this meeting."});
+    if (to && to !== from) {
+      const result = await api("/api/speaker", {id: current.id, from, to});
+      if (result.error) return toast("That name can't be used");
+      await load(); toast("Speaker renamed");
+    }
+    return;
+  }
+  if (target.id === "back") { document.body.classList.remove("detail"); view = "meetings"; renderPage(); }
+  if (target.id === "toggle-done") { showDone = !showDone; renderActions(); }
+  if (target.id === "tab-meetings") { view = "meetings"; renderPage(); }
+  if (target.id === "tab-actions" || target.id === "tab-settings") {
+    view = target.id === "tab-actions" ? "actions" : "settings";
+    document.body.classList.add("detail"); renderPage(); document.querySelector("main").scrollTop = 0;
+  }
+  if (target.id === "record") {
+    target.disabled = true;
+    await api("/api/record", {action: target.dataset.action});
+    toast(target.dataset.action === "start" ? "Recording started" : "Recording stopped");
+    setTimeout(() => { target.disabled = false; status(); }, 2500);
+  }
+});
+
+document.addEventListener("change", async event => {
+  const field = event.target;
+  if (field.dataset.setting) {
+    const key = field.dataset.setting;
+    const value = field.type === "checkbox" ? field.checked : field.type === "number" ? Number(field.value) : field.value.trim();
+    const result = await api("/api/settings", {[key]: value});
+    if (result.error) return toast(result.error);
+    config = {...config, ...result};
+    toast("Saved");
+    status();
+    return;
+  }
+  if (field.type !== "checkbox" || !field.dataset.id) return;
+  const result = await api("/api/toggle", {id: field.dataset.id, line: Number(field.dataset.line)});
+  if (result.error) { field.checked = !field.checked; return toast("Could not save"); }
+  const action = meetings.find(m => m.id === field.dataset.id)?.actions.find(a => a.line === Number(field.dataset.line));
+  if (action) action.done = result.done;
+  field.closest("label").classList.toggle("done", result.done);
+  renderList();
+  toast(result.done ? "Marked done" : "Reopened");
+});
+
+let timer;
+$("search").addEventListener("input", event => {
+  clearTimeout(timer);
+  timer = setTimeout(() => { query = event.target.value.trim(); if (view === "settings") view = "meetings"; load(); }, 200);
+});
+document.addEventListener("keydown", event => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (document.querySelector(".veil")) return;
+  if (event.key === "/" && !typing) { event.preventDefault(); $("search").focus(); }
+  else if (event.key === "Escape" && document.activeElement === $("search")) { $("search").value = ""; query = ""; $("search").blur(); load(); }
+  else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !typing && view === "meetings" && meetings.length) {
+    event.preventDefault();
+    const index = meetings.findIndex(m => m.id === selected) + (event.key === "ArrowDown" ? 1 : -1);
+    selected = meetings[Math.max(0, Math.min(meetings.length - 1, index))].id;
+    renderPage().then(() => document.querySelector(".item.on")?.scrollIntoView({block: "nearest"}));
+  }
+});
+
+(async () => {
+  config = await api("/api/settings").catch(() => ({}));
+  await load();
+  status();
+  alerts();
+  setInterval(status, 3000);
+  setInterval(alerts, 60000);
+})();
+</script>
+</body>
+</html>

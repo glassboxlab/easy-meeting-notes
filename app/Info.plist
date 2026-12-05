@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.meeting-transcriber</string>
+    <key>CFBundleName</key><string>MeetingTranscriber</string>
+    <key>CFBundleExecutable</key><string>MeetingTranscriber</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.4</string>
+    <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Records your side of a meeting so it can be transcribed on this Mac.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Names each recording after the calendar event happening at the time and spells the attendees' names correctly.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Names each recording after the calendar event happening at the time and spells the attendees' names correctly.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Records the other participants of a meeting so it can be transcribed on this Mac.</string>
+</dict>
+</plist>
