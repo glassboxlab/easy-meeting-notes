@@ -8,6 +8,15 @@ app="$HOME/Applications/MeetingTranscriber.app"
 agent="$HOME/Library/LaunchAgents/local.meeting-transcriber.plist"
 label="gui/$(id -u)/local.meeting-transcriber"
 
+command -v swiftc >/dev/null || { echo "swiftc not found. Run: xcode-select --install" >&2; exit 1; }
+support="$HOME/Library/Application Support/MeetingTranscriber"
+mkdir -p "$HOME/Library/LaunchAgents" "$support/models"   # absent on a new account
+command -v whisper-cli >/dev/null || [[ -x /opt/homebrew/bin/whisper-cli || -x /usr/local/bin/whisper-cli ]] \
+    || echo "note: whisper-cli not found; transcription needs it. Run: brew install whisper-cpp"
+for model in ggml-large-v3-turbo.bin ggml-silero-v5.1.2.bin; do
+    [[ -e "$support/models/$model" ]] || echo "note: $model is not in $support/models yet; see Install in the README"
+done
+
 # Tell the app where this folder is, whatever it is called and wherever it was cloned.
 python3 - "$here" <<'PY'
 import json, sys

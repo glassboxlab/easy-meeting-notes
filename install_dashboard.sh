@@ -6,6 +6,7 @@ here="${0:A:h}"
 agent="$HOME/Library/LaunchAgents/local.meeting-transcriber.dashboard.plist"
 label="gui/$(id -u)/local.meeting-transcriber.dashboard"
 python="$(command -v python3)"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Application Support/MeetingTranscriber"   # absent on a new account
 
 cat > "$agent" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
