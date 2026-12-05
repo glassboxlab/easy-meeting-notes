@@ -212,6 +212,14 @@ class Dashboard(Base):
         self.assertIn('title: "Planning"', text)
         self.assertIsNone(dashboard.rename_speaker({"id": "m.md", "from": "Me", "to": "bad:name"}))
 
+    def test_transcripts_folder_reached_through_a_link(self):
+        link = self.tmp / "link"
+        link.symlink_to(self.repo / "transcripts")
+        with mock.patch.object(dashboard, "TRANSCRIPTS", link):
+            found = dashboard.resolve("m.md")
+            self.assertEqual(dashboard.read_meeting(found)["id"], "m.md")
+            self.assertEqual(dashboard.all_meetings()[0]["id"], "m.md")
+
     def test_paths_outside_transcripts_are_refused(self):
         self.assertIsNone(dashboard.resolve("../../etc/passwd"))
         self.assertIsNone(dashboard.resolve("../health.json"))

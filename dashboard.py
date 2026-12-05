@@ -104,7 +104,7 @@ def read_meeting(path):
         elif line.startswith("- ") and not transcript:
             bullets.append(line[2:])
     return {
-        "id": path.relative_to(TRANSCRIPTS).as_posix(),
+        "id": path.resolve().relative_to(TRANSCRIPTS.resolve()).as_posix(),  # the folder may be reached through a link
         "name": str(meta.get("title") or meta.get("app") or path.stem),
         "source": meta.get("source", "recorder"),
         "date": str(meta.get("date", path.stem[:10])),

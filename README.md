@@ -2,9 +2,9 @@
 
 Meeting notes written on your Mac, with no bot in the call.
 
-![The dashboard: meeting list, notes with action items, and the transcript with speaker names](docs/screenshot.png)
+![A meeting being recorded, written up, and appearing in the dashboard with notes, a to-do list and search](docs/demo.gif)
 
-*The dashboard, shown with made-up meetings.*
+*The dashboard, shown with made-up meetings: recording, writing up, the finished notes, the to-do list, search.*
 
 A menu bar app for macOS that notices when a meeting starts, records it, transcribes it
 on your Mac with [whisper.cpp](https://github.com/ggerganov/whisper.cpp), and saves a
@@ -55,19 +55,16 @@ What leaves your Mac:
 ## Install
 
 ```sh
-git clone https://github.com/rzhao999/easy-meeting-notes.git
-cd easy-meeting-notes
-brew install whisper-cpp
-mkdir -p ~/Library/Application\ Support/MeetingTranscriber/models
-cd ~/Library/Application\ Support/MeetingTranscriber/models
-curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
-curl -LO https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
-cd -
-./install.sh             # the menu bar recorder
-./install_dashboard.sh   # the dashboard at http://localhost:8377
+git clone https://github.com/rzhao999/easy-meeting-notes.git && cd easy-meeting-notes && ./setup.sh
 ```
 
-The models are about 1.6 GB. `install.sh` builds `MeetingTranscriber.app` into
+It installs from source: there is no app to download yet. `setup.sh` installs
+`whisper-cpp` with Homebrew, downloads the two speech models (about 1.6 GB), builds the
+menu bar app and starts the dashboard at <http://localhost:8377>. It can be run again at
+any time and only does what is missing. To do the steps yourself, read the script; it is
+short.
+
+`install.sh` builds `MeetingTranscriber.app` into
 `~/Applications` and starts it at login. On first launch macOS asks for Microphone,
 System Audio Recording, Accessibility (to read speaker names from the meeting window)
 and Calendar (to title meetings). Keep the cloned folder where it is: the app runs
@@ -204,6 +201,12 @@ rm -rf ~/Applications/MeetingTranscriber.app ~/Library/Application\ Support/Meet
 
 Your transcripts folder is not touched.
 
+## Updating
+
+```sh
+cd easy-meeting-notes && git pull && ./install.sh
+```
+
 ## When something fails
 
 Each step is optional except the transcript itself:
@@ -226,6 +229,10 @@ Each step is optional except the transcript itself:
   those repeated lines are removed by text matching, which is not perfect.
 - A meeting where your microphone is never opened is not detected; use Start Recording.
 - Tested on one Mac (macOS 15, Apple silicon).
+
+If it works for you, or does not, please
+[open an issue](https://github.com/rzhao999/easy-meeting-notes/issues/new/choose); there
+is a short form for each.
 
 ## Licence
 
