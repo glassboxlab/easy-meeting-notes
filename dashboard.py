@@ -163,7 +163,7 @@ def recorder_status():
     status = {"recording": False, "transcribing": False, "app": "", "seconds": 0}
     if pm.RECORDINGS.exists():
         for directory in pm.RECORDINGS.iterdir():
-            if not directory.is_dir() or (directory / "done").exists():
+            if not directory.is_dir() or (directory / "done").exists() or (directory / "failed").exists():
                 continue
             if (directory / "meta.json").exists():
                 status["transcribing"] = True
@@ -223,8 +223,17 @@ def health():
         state = json.loads(pm.HEALTH.read_text()) if pm.HEALTH.exists() else {}
     except ValueError:
         state = {}
+    failed = state.get("transcribe", {})
+    if failed and not failed.get("ok"):
+        warnings.insert(0, {"level": "error", "title": "A meeting could not be transcribed",
+                            "detail": f"{failed.get('detail', '')[:200]} The audio is kept and tried again "
+                                      "when the recorder starts or after the next meeting."})
     summary = state.get("summary", {})
-    if config["summarize"] and summary and not summary.get("ok"):
+    if config["summarize"] and summary and not summary.get("ok") and "not installed" in summary.get("detail", ""):
+        warnings.append({"level": "warn", "title": "Notes are off: the Claude CLI is not installed",
+                         "detail": "Transcripts are saved either way. For a summary and action items, install "
+                                   "Claude Code and run: claude auth login. Or turn Notes off in Settings."})
+    elif config["summarize"] and summary and not summary.get("ok"):
         warnings.append({"level": "error", "title": "The last meeting notes could not be written",
                          "detail": f"{summary.get('detail', '')[:160]} The transcript is saved; notes are "
                                    "added after the next meeting once this works, or use Write notes with Claude."})
@@ -438,6 +447,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        try:
+            self.get()
+        except Exception as error:  # answer instead of dropping the connection
+            self.reply({"error": str(error)[:200]}, 500)
+
+    def get(self):
         if not self.local():
             return self.reply({"error": "forbidden"}, 403)
         url = urlparse(self.path)

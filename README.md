@@ -1,5 +1,7 @@
 # Easy Meeting Notes
 
+[![checks](https://github.com/rzhao999/easy-meeting-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/rzhao999/easy-meeting-notes/actions/workflows/ci.yml)
+
 Meeting notes written on your Mac, with no bot in the call.
 
 ![A meeting being recorded, written up, and appearing in the dashboard with notes, a to-do list and search](docs/demo.gif)
@@ -193,13 +195,11 @@ Recordings and `app.log` are in `~/Library/Application Support/MeetingTranscribe
 ## Uninstall
 
 ```sh
-launchctl bootout gui/$(id -u)/local.meeting-transcriber
-launchctl bootout gui/$(id -u)/local.meeting-transcriber.dashboard
-rm ~/Library/LaunchAgents/local.meeting-transcriber*.plist
-rm -rf ~/Applications/MeetingTranscriber.app ~/Library/Application\ Support/MeetingTranscriber
+./uninstall.sh
 ```
 
-Your transcripts folder is not touched.
+It removes the app, the dashboard service, settings, models and kept audio. Your notes
+folder is not touched.
 
 ## Updating
 
@@ -211,6 +211,8 @@ cd easy-meeting-notes && git pull && ./install.sh
 
 Each step is optional except the transcript itself:
 
+- `whisper-cli` or the speech model is missing: the dashboard says so, the audio is kept,
+  and it is transcribed once `./setup.sh` has been run.
 - Speaker names unavailable: lines stay "Others".
 - One audio track unreadable: the other is transcribed and the file says what is missing.
 - Notes unavailable (no `claude`, or the sign-in expired): the transcript is saved
@@ -233,6 +235,13 @@ Each step is optional except the transcript itself:
 If it works for you, or does not, please
 [open an issue](https://github.com/rzhao999/easy-meeting-notes/issues/new/choose); there
 is a short form for each.
+
+## Security
+
+The dashboard listens on this Mac only and refuses requests from other websites. If you
+find a way around that, or any other security problem, please report it privately through
+[Security > Report a vulnerability](https://github.com/rzhao999/easy-meeting-notes/security/advisories/new)
+and not in a public issue.
 
 ## Licence
 

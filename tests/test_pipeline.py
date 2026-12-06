@@ -148,6 +148,18 @@ class Recovery(Base):
             self.assertEqual(clip.getnframes(), 32000)
 
 
+class MissingTools(Base):
+    def test_missing_whisper_is_named(self):
+        with mock.patch.object(pm.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "brew install whisper-cpp"):
+                pm.transcribe(self.tmp / "a.wav", self.config)
+
+    def test_missing_model_is_named(self):
+        with mock.patch.object(pm.shutil, "which", return_value="/x/whisper-cli"):
+            with self.assertRaisesRegex(RuntimeError, "speech model is missing"):
+                pm.transcribe(self.tmp / "a.wav", {**self.config, "whisperModel": str(self.tmp / "none.bin")})
+
+
 class Publish(Base):
     def test_commit_without_remote(self):
         (self.repo / "transcripts" / "a.md").write_text("x")
@@ -211,6 +223,25 @@ class Dashboard(Base):
         self.assertIn("**[00:00:01] Dana Lee:** hello", text)
         self.assertIn('title: "Planning"', text)
         self.assertIsNone(dashboard.rename_speaker({"id": "m.md", "from": "Me", "to": "bad:name"}))
+
+    def test_failed_recording_is_reported_and_not_shown_as_writing_up(self):
+        folder = self.recordings / "2026-12-03_0900"
+        folder.mkdir()
+        (folder / "meta.json").write_text("{}")
+        self.assertTrue(dashboard.recorder_status()["transcribing"])
+        (folder / "failed").write_text("no model")
+        self.assertFalse(dashboard.recorder_status()["transcribing"])
+        pm.record_health("transcribe", False, "whisper-cli is not installed")
+        with mock.patch.object(dashboard, "claude_sign_in", return_value=None):
+            self.assertIn("could not be transcribed", dashboard.health()[0]["title"])
+
+    def test_missing_claude_is_a_hint_not_an_error(self):
+        pm.record_health("summary", False, "the Claude CLI is not installed")
+        with mock.patch.object(dashboard, "claude_sign_in", return_value=None), \
+                mock.patch.object(pm, "load_config", return_value={**pm.DEFAULTS, "transcriptsDir": str(self.repo / "transcripts")}):
+            found = dashboard.health()
+        self.assertEqual([w["level"] for w in found], ["warn"])
+        self.assertIn("Notes are off", found[0]["title"])
 
     def test_transcripts_folder_reached_through_a_link(self):
         link = self.tmp / "link"

@@ -1,0 +1,18 @@
+name: checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: python3 -m unittest discover -s tests
+      - name: Build the app
+        run: swiftc -O -swift-version 5 -o /tmp/MeetingTranscriber app/main.swift
+      - name: Scripts parse
+        run: for f in setup.sh install.sh install_dashboard.sh uninstall.sh; do zsh -n "$f"; done

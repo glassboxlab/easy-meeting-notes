@@ -102,6 +102,10 @@ def load_config():
 def transcribe(wav, config):
     """Run whisper.cpp on one track and return [(start_seconds, end_seconds, text)]."""
     prefix = wav.with_suffix("")
+    if not shutil.which("whisper-cli"):
+        raise RuntimeError("whisper-cli is not installed. Run: brew install whisper-cpp")
+    if not Path(config["whisperModel"]).exists():
+        raise RuntimeError(f"the speech model is missing: {config['whisperModel']}. Run ./setup.sh in the code folder")
     command = [
         "whisper-cli", "-m", config["whisperModel"], "-f", str(wav),
         "-l", config["language"], "-oj", "-of", str(prefix), "-np",
@@ -384,9 +388,10 @@ def process(directory, config):
             tracks[name] = transcribe(wav, config)
         except Exception as error:  # one unreadable track must not lose the other
             problems.append(f"the {'other side' if name == 'system' else 'microphone'} could not be transcribed")
+            reason = str(error)
             print(f"{name} track failed: {error}", flush=True)
     if len(problems) == 2:
-        raise RuntimeError("neither track could be transcribed; audio kept for another try")
+        raise RuntimeError(f"{reason[:200]} (audio kept for another try)")
 
     mine = drop_echo(tracks["mic"], tracks["system"])
     try:
@@ -537,11 +542,19 @@ def main():
         todo = [Path(sys.argv[1])]
     failed = False
     for directory in todo:
+        # "failed" tells the dashboard that this one is waiting for a fix, not being written up.
         try:
+            (directory / "failed").unlink(missing_ok=True)
             print(process(directory, config), flush=True)
+            record_health("transcribe", True)
         except Exception as error:  # keep going: one bad recording must not block the rest
             failed = True
             print(f"{directory.name}: {error}", flush=True)
+            record_health("transcribe", False, str(error))
+            try:
+                (directory / "failed").write_text(f"{error}\n")
+            except OSError:
+                pass
     try:
         if config["summarize"]:
             retry_summaries(config)
