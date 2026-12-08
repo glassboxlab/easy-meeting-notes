@@ -399,7 +399,7 @@ def settings(body=None):
         config = pm.load_config()
     return {key: config.get(key) for key in SETTINGS} | {
         "askBeforeRecording": config.get("askBeforeRecording", True),
-        "promptCountdownSeconds": config.get("promptCountdownSeconds", 30),
+        "promptCountdownSeconds": config.get("promptCountdownSeconds", 0),
         "autoDetect": config.get("autoDetect", True),
         "myAliases": config.get("myAliases", ""),
     }

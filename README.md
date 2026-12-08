@@ -30,11 +30,34 @@ not been tried yet, and please open an issue when something breaks.
 ## Before you record: consent and privacy
 
 **Recording a conversation without the other participants' consent is illegal in many
-places.** Laws differ by country and state, and some require the consent of everyone in
-the call. No bot joins and nothing in the meeting shows that you are recording, so
-telling the others is up to you. You are responsible for how you use this tool. By
-default the app asks before each meeting and starts by itself after a 30 second
-countdown; set `promptCountdownSeconds` to `0` to make it wait for a click every time.
+places.** No bot joins and nothing in the meeting shows that you are recording, so the
+others only know if you tell them. You are responsible for how you use this tool. This is
+not legal advice; check the rules where you and the other participants are.
+
+- **All-party consent.** Some places require *everyone* on the call to agree, for example
+  California, Florida, Illinois, Maryland, Massachusetts, Montana, New Hampshire,
+  Pennsylvania and Washington in the US. When people join from several places, follow the
+  strictest rule that applies.
+- **EU and UK.** A recording of people is personal data under the GDPR: you need a lawful
+  reason, must tell people, and must handle the transcripts with care.
+- **One-party consent.** Elsewhere (for example US federal law and most other US states) your
+  own consent can be enough, but telling people is still the respectful thing to do.
+- **Workplaces and schools** often have their own policies on recording, even where the
+  law allows it.
+
+How the app helps you get consent:
+
+1. When a meeting starts, the panel asks you to **tell everyone and get their OK** before
+   recording. It never records a detected meeting until you click **All agreed: record**
+   (unless you change `promptCountdownSeconds` or turn off `askBeforeRecording`).
+2. **Copy notice** puts a short message on the clipboard to paste into the meeting chat
+   (change it with `consentNotice`). Saying it out loud at the start also works, and is
+   then part of the transcript.
+3. If someone says no, click **Don't record**, or stop from the menu bar at any time.
+4. Each transcript records how consent was given in its header (`consent: confirmed: you
+   clicked All agreed`, `started by hand from the menu`, or a warning when it was not
+   confirmed), so you can show later that you asked.
+5. The panel is hidden from screen sharing, so it does not appear in a shared screen.
 
 What leaves your Mac:
 
@@ -82,9 +105,10 @@ there.
 ## How it works
 
 1. The app watches for another app opening the microphone. Within about two seconds a
-   small panel in the top right corner announces the meeting with a countdown. "Record
-   now" starts at once, "Don't record" leaves that meeting alone, and with no answer
-   recording starts when the countdown ends.
+   small panel in the top right corner announces the meeting and asks you to get
+   everyone's consent. "Copy notice" copies a message for the meeting chat, "All agreed:
+   record" starts recording and "Don't record" leaves that meeting alone. With no answer
+   nothing is recorded.
 2. Recording stops 45 seconds after the call's audio is gone. In Zoom, Teams, Webex and
    Tencent Meeting a call counts as running while the app plays audio, so muting
    yourself does not end the recording; while you are muted your microphone is not
@@ -165,7 +189,8 @@ the dashboard.
 | --- | --- | --- |
 | `autoDetect` | `true` | Notice when another app uses the microphone |
 | `askBeforeRecording` | `true` | Show a prompt before recording a detected meeting |
-| `promptCountdownSeconds` | `30` | An unanswered prompt starts recording after this long. `0` waits for a click forever |
+| `promptCountdownSeconds` | `0` | `0` waits for your click. A number of seconds makes an unanswered prompt start recording by itself, without anyone's consent being confirmed; not recommended |
+| `consentNotice` | a short message | The text "Copy notice" puts on the clipboard, to paste into the meeting chat |
 | `startDelaySeconds` | `1` | Microphone must be busy this long before a meeting is noticed |
 | `stopGraceSeconds` | `45` | Call audio must be gone this long before stopping |
 | `minMeetingSeconds` | `60` | Shorter recordings are discarded (only when `askBeforeRecording` is `false`) |

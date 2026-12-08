@@ -424,6 +424,7 @@ def process(directory, config):
         f"duration_minutes: {minutes}",
         f"app: {app}",
         f"recording: {directory.name}",
+        *([f"consent: {json.dumps(meta['consent'], ensure_ascii=False)}"] if meta.get("consent") else []),
         *([f"title: {json.dumps(event, ensure_ascii=False)}"] if event else []),
         *([f"attendees: {json.dumps(attendees, ensure_ascii=False)}"] if attendees else []),
         "---",
@@ -431,6 +432,8 @@ def process(directory, config):
         f"# {title}",
         "",
     ]
+    if str(meta.get("consent", "")).startswith("not "):
+        body += [f"> Consent to record was not confirmed in the app ({meta['consent']}).", ""]
     if meta.get("interrupted"):
         body += ["> The recording was interrupted; this is everything up to that point.", ""]
     for problem in problems:
