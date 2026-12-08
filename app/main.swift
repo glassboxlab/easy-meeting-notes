@@ -44,8 +44,8 @@ struct Config {
     var transcriptsDir = home.appendingPathComponent("Documents/MeetingTranscripts").path
     var autoDetect = true
     var askFirst = true         // show "Record this meeting?" before recording
-    var countdown = 0.0         // seconds until an unanswered prompt records; 0 (default) waits for a click,
-                                // because recording needs the other participants' consent
+    var countdown = 30.0        // seconds the prompt waits for an answer; 0 waits forever. With no answer the
+                                // consent prompt skips the meeting, the plain prompt records
     var consentPrompt = true    // the prompt asks for everyone's OK and offers Copy notice; false = the plain prompt
     var consentNotice = "Heads-up: I'm recording this meeting to make a private transcript and notes for myself. Let me know if you'd rather I didn't."
     var startDelay = 1.0        // seconds the mic must be in use before a meeting is noticed
@@ -991,11 +991,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let deadline = ProcessInfo.processInfo.systemUptime + config.countdown
         let update = { [weak self] in
             let left = deadline - ProcessInfo.processInfo.systemUptime
-            detail.stringValue = "Recording starts in \(max(0, Int(left.rounded(.up)))) s"
+            let secs = max(0, Int(left.rounded(.up)))
+            detail.stringValue = ask ? "Not recording unless you answer · \(secs) s" : "Recording starts in \(secs) s"
             bar.doubleValue = bar.maxValue - max(0, left)
             if left <= 0 {
-                log("no answer, recording")
-                self?.startApproved(consent: ask ? "not confirmed: recording started when the countdown ended" : "")
+                if ask {   // nobody confirmed consent: leave this meeting alone
+                    log("no answer, not recording")
+                    self?.declineRecording()
+                } else {
+                    log("no answer, recording")
+                    self?.startApproved(consent: "")
+                }
             }
         }
         update()

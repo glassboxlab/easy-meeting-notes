@@ -400,9 +400,9 @@ function renderSettings() {
       ${config.consentPrompt === false
         ? toggle("askBeforeRecording", "Ask before recording", "Shows a card in the corner of the screen with Record now and Don't record.")
         : toggle("askBeforeRecording", "Ask before recording", "Shows a card in the corner with Don't record, Copy notice (a message to paste into the meeting chat) and All agreed: record. Keep this on: recording people without their consent is illegal in many places.")}
-      <label class="setting"><span><b>Record if I don't answer</b><small>${config.consentPrompt === false
+      <label class="setting"><span><b>${config.consentPrompt === false ? "Record if I don't answer" : "Wait for an answer"}</b><small>${config.consentPrompt === false
         ? "Seconds to wait before recording starts by itself. 0 waits for your click."
-        : "Seconds before recording starts by itself, without anyone's consent being confirmed. 0 (recommended) waits for your click."}</small></span>
+        : "Seconds the card waits for your answer. With no answer the meeting is not recorded. 0 keeps the card up until you click."}</small></span>
         <input type="number" min="0" max="600" data-setting="promptCountdownSeconds" value="${config.promptCountdownSeconds}"></label>
     </div>
     <div class="label">Transcript</div><div class="card">

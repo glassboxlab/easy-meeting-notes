@@ -48,8 +48,9 @@ not legal advice; check the rules where you and the other participants are.
 How the app helps you get consent:
 
 1. When a meeting starts, the panel asks you to **tell everyone and get their OK** before
-   recording. It never records a detected meeting until you click **All agreed: record**
-   (unless you change `promptCountdownSeconds` or turn off `askBeforeRecording`).
+   recording. It never records a detected meeting until you click **All agreed: record**.
+   If you do nothing for 30 seconds, the card closes and that meeting is **not** recorded
+   (unless you turn off `askBeforeRecording`).
 2. **Copy notice** puts a short message on the clipboard to paste into the meeting chat
    (change it with `consentNotice`). Saying it out loud at the start also works, and is
    then part of the transcript.
@@ -108,7 +109,7 @@ there.
    small panel in the top right corner announces the meeting and asks you to get
    everyone's consent. "Copy notice" copies a message for the meeting chat, "All agreed:
    record" starts recording and "Don't record" leaves that meeting alone. With no answer
-   nothing is recorded.
+   for 30 seconds the panel closes and that meeting is not recorded.
 2. Recording stops 45 seconds after the call's audio is gone. In Zoom, Teams, Webex and
    Tencent Meeting a call counts as running while the app plays audio, so muting
    yourself does not end the recording; while you are muted your microphone is not
@@ -189,7 +190,7 @@ the dashboard.
 | --- | --- | --- |
 | `autoDetect` | `true` | Notice when another app uses the microphone |
 | `askBeforeRecording` | `true` | Show a prompt before recording a detected meeting |
-| `promptCountdownSeconds` | `0` | `0` waits for your click. A number of seconds makes an unanswered prompt start recording by itself, without anyone's consent being confirmed; not recommended |
+| `promptCountdownSeconds` | `30` | How long the prompt waits for an answer. With no answer the meeting is not recorded (with `consentPrompt` off, it is recorded). `0` keeps the prompt up until you click |
 | `consentPrompt` | `true` | The prompt asks you to get everyone's OK and offers Copy notice; `false` shows a plain Record now / Don't record prompt |
 | `consentNotice` | a short message | The text "Copy notice" puts on the clipboard, to paste into the meeting chat |
 | `startDelaySeconds` | `1` | Microphone must be busy this long before a meeting is noticed |
