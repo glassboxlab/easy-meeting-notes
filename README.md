@@ -190,6 +190,7 @@ the dashboard.
 | `autoDetect` | `true` | Notice when another app uses the microphone |
 | `askBeforeRecording` | `true` | Show a prompt before recording a detected meeting |
 | `promptCountdownSeconds` | `0` | `0` waits for your click. A number of seconds makes an unanswered prompt start recording by itself, without anyone's consent being confirmed; not recommended |
+| `consentPrompt` | `true` | The prompt asks you to get everyone's OK and offers Copy notice; `false` shows a plain Record now / Don't record prompt |
 | `consentNotice` | a short message | The text "Copy notice" puts on the clipboard, to paste into the meeting chat |
 | `startDelaySeconds` | `1` | Microphone must be busy this long before a meeting is noticed |
 | `stopGraceSeconds` | `45` | Call audio must be gone this long before stopping |

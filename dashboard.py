@@ -400,6 +400,7 @@ def settings(body=None):
     return {key: config.get(key) for key in SETTINGS} | {
         "askBeforeRecording": config.get("askBeforeRecording", True),
         "promptCountdownSeconds": config.get("promptCountdownSeconds", 0),
+        "consentPrompt": config.get("consentPrompt", True),
         "autoDetect": config.get("autoDetect", True),
         "myAliases": config.get("myAliases", ""),
     }

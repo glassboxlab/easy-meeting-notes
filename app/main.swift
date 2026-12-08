@@ -46,6 +46,7 @@ struct Config {
     var askFirst = true         // show "Record this meeting?" before recording
     var countdown = 0.0         // seconds until an unanswered prompt records; 0 (default) waits for a click,
                                 // because recording needs the other participants' consent
+    var consentPrompt = true    // the prompt asks for everyone's OK and offers Copy notice; false = the plain prompt
     var consentNotice = "Heads-up: I'm recording this meeting to make a private transcript and notes for myself. Let me know if you'd rather I didn't."
     var startDelay = 1.0        // seconds the mic must be in use before a meeting is noticed
     var stopGrace = 45.0        // seconds the mic must be free before recording stops
@@ -69,6 +70,7 @@ struct Config {
         if let v = json["maxMeetingSeconds"] as? Double { config.maxMeeting = v }
         if let v = json["ignoreBundleIDs"] as? [String] { config.ignoreBundleIDs = v }
         if let v = json["consentNotice"] as? String, !v.isEmpty { config.consentNotice = v }
+        if let v = json["consentPrompt"] as? Bool { config.consentPrompt = v }
         return config
     }
 }
@@ -878,7 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             now - since >= (user.input ? config.startDelay : max(config.startDelay, 4))
         {
             if !config.askFirst {
-                startDetected(user, consent: "not asked (askBeforeRecording is off)")
+                startDetected(user, consent: config.consentPrompt ? "not asked (askBeforeRecording is off)" : "")
             } else if prompt == nil && !declined {
                 showPrompt(app: friendlyName(user.bundleID))
             }
@@ -897,7 +899,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A floating card in the top right corner. It records when Record now is clicked or the
     /// countdown runs out; Don't record leaves this meeting alone.
     private func showPrompt(app: String) {
-        let size = NSSize(width: 380, height: 150)
+        let ask = config.consentPrompt
+        let size = ask ? NSSize(width: 380, height: 150) : NSSize(width: 360, height: 128)
+        let top: CGFloat = ask ? 22 : 0
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -923,7 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         card.layer?.borderColor = NSColor.separatorColor.cgColor
         panel.contentView = card
 
-        let icon = NSImageView(frame: NSRect(x: 18, y: 92, width: 40, height: 40))
+        let icon = NSImageView(frame: NSRect(x: 18, y: 70 + top, width: 40, height: 40))
         icon.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 34, weight: .regular))
         icon.contentTintColor = .systemRed
@@ -931,14 +935,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let event = (currentEvent()?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let title = NSTextField(labelWithString: event.map { "\($0) · \(app)" } ?? "\(app) meeting detected")
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.frame = NSRect(x: 68, y: 112, width: 296, height: 20)
+        title.frame = NSRect(x: 68, y: 90 + top, width: size.width - 84, height: 20)
         title.lineBreakMode = .byTruncatingTail
 
         let waits = config.countdown > 0
         let detail = NSTextField(labelWithString: waits ? "" : "Record this meeting?")
         detail.font = .systemFont(ofSize: 12.5)
         detail.textColor = .secondaryLabelColor
-        detail.frame = NSRect(x: 68, y: 92, width: 296, height: 18)
+        detail.frame = NSRect(x: 68, y: 70 + top, width: size.width - 84, height: 18)
 
         // Nobody else can tell this app is recording, so the prompt asks for their consent first.
         let consent = NSTextField(wrappingLabelWithString: "Tell everyone and get their OK first. Recording without consent is illegal in many places.")
@@ -946,7 +950,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         consent.textColor = .systemOrange
         consent.frame = NSRect(x: 18, y: 58, width: 344, height: 30)
 
-        let bar = NSProgressIndicator(frame: NSRect(x: 18, y: 50, width: 344, height: 6))
+        let bar = NSProgressIndicator(frame: NSRect(x: 18, y: ask ? 50 : 54, width: size.width - 36, height: 6))
         bar.style = .bar
         bar.controlSize = .small
         bar.isIndeterminate = false
@@ -955,18 +959,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bar.isHidden = !waits
 
         let skip = NSButton(title: "Don't record", target: self, action: #selector(declineRecording))
-        skip.frame = NSRect(x: 12, y: 10, width: 104, height: 32)
+        skip.frame = ask ? NSRect(x: 12, y: 10, width: 104, height: 32) : NSRect(x: 14, y: 12, width: 162, height: 32)
         let copy = NSButton(title: "Copy notice", target: self, action: #selector(copyConsentNotice))
         copy.frame = NSRect(x: 118, y: 10, width: 104, height: 32)
         copy.toolTip = "Copies a short message to paste into the meeting chat"
-        let record = NSButton(title: "All agreed: record", target: self, action: #selector(approveRecording))
-        record.frame = NSRect(x: 224, y: 10, width: 144, height: 32)
+        let record = NSButton(title: ask ? "All agreed: record" : "Record now", target: self, action: #selector(approveRecording))
+        record.frame = ask ? NSRect(x: 224, y: 10, width: 144, height: 32) : NSRect(x: 184, y: 12, width: 162, height: 32)
         record.bezelColor = .systemRed
         for button in [skip, copy, record] {
             button.bezelStyle = .rounded
             button.controlSize = .large
         }
-        for view in [icon, title, detail, consent, bar, skip, copy, record] { card.addSubview(view) }
+        for view in ask ? [icon, title, detail, consent, bar, skip, copy, record] : [icon, title, detail, bar, skip, record] {
+            card.addSubview(view)
+        }
 
         if let screen = NSScreen.main?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - size.width - 16, y: screen.maxY - 12))
@@ -988,8 +994,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             detail.stringValue = "Recording starts in \(max(0, Int(left.rounded(.up)))) s"
             bar.doubleValue = bar.maxValue - max(0, left)
             if left <= 0 {
-                log("no answer, recording (consent not confirmed)")
-                self?.startApproved(consent: "not confirmed: recording started when the countdown ended")
+                log("no answer, recording")
+                self?.startApproved(consent: ask ? "not confirmed: recording started when the countdown ended" : "")
             }
         }
         update()
@@ -1004,8 +1010,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func approveRecording() {
-        log("recording approved; everyone agreed")
-        startApproved(consent: "confirmed: you clicked All agreed")
+        log("recording approved")
+        startApproved(consent: config.consentPrompt ? "confirmed: you clicked All agreed" : "")
     }
 
     private func startApproved(consent: String) {
@@ -1033,7 +1039,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard session == nil else { return }
         closePrompt()
         do {
-            session = try Session(app: app, manual: manual, consent: consent)
+            session = try Session(app: app, manual: manual, consent: config.consentPrompt ? consent : "")
             if manual {
                 session?.follow(input: nil)
                 session?.watchUI(bundleID: nil)
