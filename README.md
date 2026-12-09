@@ -1,6 +1,6 @@
 # Easy Meeting Notes
 
-[![checks](https://github.com/rzhao999/easy-meeting-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/rzhao999/easy-meeting-notes/actions/workflows/ci.yml)
+[![checks](https://github.com/glassboxlab/easy-meeting-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/glassboxlab/easy-meeting-notes/actions/workflows/ci.yml)
 
 Meeting notes written on your Mac, with no bot in the call.
 
@@ -83,7 +83,7 @@ What leaves your Mac:
 ## Install
 
 ```sh
-git clone https://github.com/rzhao999/easy-meeting-notes.git && cd easy-meeting-notes && ./setup.sh
+git clone https://github.com/glassboxlab/easy-meeting-notes.git && cd easy-meeting-notes && ./setup.sh
 ```
 
 It installs from source: there is no app to download yet. `setup.sh` installs
@@ -269,14 +269,14 @@ Each step is optional except the transcript itself:
 - Tested on one Mac (macOS 15, Apple silicon).
 
 If it works for you, or does not, please
-[open an issue](https://github.com/rzhao999/easy-meeting-notes/issues/new/choose); there
+[open an issue](https://github.com/glassboxlab/easy-meeting-notes/issues/new/choose); there
 is a short form for each.
 
 ## Security
 
 The dashboard listens on this Mac only and refuses requests from other websites. If you
 find a way around that, or any other security problem, please report it privately through
-[Security > Report a vulnerability](https://github.com/rzhao999/easy-meeting-notes/security/advisories/new)
+[Security > Report a vulnerability](https://github.com/glassboxlab/easy-meeting-notes/security/advisories/new)
 and not in a public issue.
 
 ## Licence
