@@ -6,6 +6,7 @@ Nothing here calls whisper, Claude, GitHub or the real recordings folder.
 
 import array
 import json
+import time
 import struct
 import subprocess
 import sys
@@ -274,6 +275,35 @@ class Dashboard(Base):
             self.assertIn("error", dashboard.settings({"promptCountdownSeconds": -1}))
             self.assertIn("error", dashboard.settings({"repoDir": "/tmp"}))
             self.assertNotIn("error", dashboard.settings({"myAliases": "Sam"}))
+            self.assertNotIn("error", dashboard.settings({"keepAudioDays": 0}))
+            self.assertIn("error", dashboard.settings({"keepAudioDays": -1}))
+
+    def test_pause_shows_from_the_live_file(self):
+        with mock.patch.object(pm, "SUPPORT", self.tmp):
+            live = {"recording": True, "paused": True, "app": "Zoom", "seconds": 75, "at": int(time.time())}
+            (self.tmp / "live.json").write_text(json.dumps(live))
+            status = dashboard.recorder_status()
+            self.assertTrue(status["recording"] and status["paused"])
+            self.assertEqual(status["seconds"], 75)
+            (self.tmp / "live.json").write_text(json.dumps({**live, "at": int(time.time()) - 60}))
+            self.assertFalse(dashboard.recorder_status()["recording"])   # stale: the app is gone
+
+
+class AudioCleanup(Base):
+    def test_audio_is_deleted_once_transcribed_by_default(self):
+        self.assertEqual(pm.DEFAULTS["keepAudioDays"], 0)
+        done, failed = self.session("2026-12-03_090000"), self.session("2026-12-03_100000")
+        (done / "done").write_text("x.md\n")
+        (failed / "failed").write_text("no model\n")
+        pm.purge_audio(self.config)
+        self.assertFalse(done.exists())
+        self.assertTrue((failed / "system.wav").exists())
+
+    def test_days_setting_keeps_recent_audio(self):
+        folder = self.session()
+        (folder / "done").write_text("x.md\n")
+        pm.purge_audio({**self.config, "keepAudioDays": 7})
+        self.assertTrue(folder.exists())
 
 
 if __name__ == "__main__":

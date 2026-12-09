@@ -19,7 +19,8 @@ not been tried yet, and please open an issue when something breaks.
 
 - **No bot joins the meeting.** It records your Mac's own audio: the system sound (the
   other participants) and your microphone (you).
-- **Audio never leaves the Mac.** Transcription is local. Audio is deleted after 7 days.
+- **Audio never leaves the Mac.** Transcription is local, and the audio is deleted as soon
+  as the transcript is saved.
 - **Plain Markdown files** in a folder you choose, with an optional git history and an
   optional push to a private repository of your own.
 - **A local dashboard** with search, a to-do list across meetings, speaker renaming and
@@ -54,7 +55,8 @@ How the app helps you get consent:
 2. **Copy notice** puts a short message on the clipboard to paste into the meeting chat
    (change it with `consentNotice`). Saying it out loud at the start also works, and is
    then part of the transcript.
-3. If someone says no, click **Don't record**, or stop from the menu bar at any time.
+3. If someone says no, click **Don't record**. Once recording, use **Pause** or **Stop** on
+   the red bar at the top of the screen at any time.
 4. Each transcript records how consent was given in its header (`consent: confirmed: you
    clicked All agreed`, `started by hand from the menu`, or a warning when it was not
    confirmed), so you can show later that you asked.
@@ -118,7 +120,10 @@ there.
    merges them by time into `YYYY/YYYY-MM-DD_HHMM_title.md` in your transcripts folder,
    and asks `claude -p` for notes to put on top.
 
-The menu bar icon turns red while recording. Its menu has a manual Start/Stop (for a
+While recording, a red bar at the top of the screen shows the time recorded with **Pause**
+and **Stop** (it is hidden from screen sharing). Paused time is left out of the recording.
+When the notes are written, the bar turns green with **Open notes**. The menu bar icon also
+turns red (orange while paused). Its menu has a manual Start/Stop and Pause/Resume (for a
 webinar or anything where your microphone stays closed), a switch for auto-detection,
 and shortcuts to the dashboard, transcripts, settings and log.
 
@@ -153,7 +158,7 @@ gh repo create my-meeting-notes --private --source . --push
   transcript, write notes for a meeting that has none, show the file in Finder, or
   delete it.
 - **Play from here**: click a time in a transcript to hear 30 seconds from that point,
-  while the audio is kept.
+  while the audio is kept (only if `keepAudioDays` is above 0).
 - **To do**: every open action item across meetings, with due dates first; ticking one
   edits the file. "Only mine" shows yours, then items with no owner.
 - **Warnings**: when the Claude sign-in is about to end or has ended, when the last
@@ -201,7 +206,7 @@ the dashboard.
 | `initialPrompt` | `""` | Names and jargon to spell correctly |
 | `myName`, `othersName` | `"Me"`, `"Others"` | Speaker labels |
 | `myAliases` | `""` | Other names for you in action items, used by "Only mine" |
-| `keepAudioDays` | `7` | Audio is kept locally this long, never uploaded |
+| `keepAudioDays` | `0` | Days the audio is kept locally; `0` deletes it as soon as the transcript is saved. Never uploaded |
 | `transcriptsDir` | `~/Documents/MeetingTranscripts` | Where the Markdown files go |
 | `pushToGitHub` | `false` | Push the transcripts folder's git repository to its remote after every meeting or edit |
 | `summarize` | `true` | Put notes above the transcript, written by the `claude` CLI. This sends the transcript text to Anthropic |
@@ -213,6 +218,7 @@ the dashboard.
 ```sh
 ~/Applications/MeetingTranscriber.app/Contents/MacOS/MeetingTranscriber --start   # record now
 ~/Applications/MeetingTranscriber.app/Contents/MacOS/MeetingTranscriber --stop
+~/Applications/MeetingTranscriber.app/Contents/MacOS/MeetingTranscriber --pause   # or --resume
 python3 process_meeting.py --pending          # transcribe anything left over
 python3 -m unittest discover -s tests         # tests; they use no audio, network or Claude
 ```

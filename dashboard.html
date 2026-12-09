@@ -43,6 +43,8 @@
   .recorder.idle .dot { background: var(--green); }
   .recorder.recording .dot { background: var(--red); animation: pulse 1.2s infinite; }
   .recorder.transcribing .dot { background: var(--accent); animation: pulse 1.2s infinite; }
+  .recorder.paused { border-color: #e8a33d; background: #fdf3e2; }
+  .recorder.paused .dot { background: #e8a33d; }
   @keyframes pulse { 50% { opacity: .3; } }
   .recorder .what { flex: 1; min-width: 0; line-height: 1.3; }
   .recorder .what b { display: block; font-size: 14px; }
@@ -182,6 +184,7 @@
     <div class="recorder" id="recorder">
       <span class="dot"></span>
       <div class="what"><b id="state">Checking…</b><span id="substate"></span></div>
+      <button class="btn" id="pause" hidden></button>
       <button class="btn" id="record" hidden></button>
     </div>
     <div class="search">
@@ -420,11 +423,12 @@ function renderSettings() {
     <div class="label">Notes and storage</div><div class="card">
       ${toggle("summarize", "Write notes with Claude", "Adds a title, summary, decisions and action items. The transcript text is sent to Anthropic for this.")}
       ${toggle("pushToGitHub", "Back up to GitHub", "Pushes each transcript to your private repository. Audio is never uploaded.")}
-      <label class="setting"><span><b>Keep audio for</b><small>Days before recordings are deleted from this Mac. Transcripts are kept.</small></span>
-        <input type="number" min="1" max="365" data-setting="keepAudioDays" value="${config.keepAudioDays}"></label>
+      <label class="setting"><span><b>Keep audio for</b><small>Days before recordings are deleted from this Mac. 0 deletes the audio as soon as the transcript is saved. Transcripts are kept.</small></span>
+        <input type="number" min="0" max="365" data-setting="keepAudioDays" value="${config.keepAudioDays}"></label>
     </div>
     <div class="label">How it works</div><div class="card"><div class="setting block">
-      <small>When a meeting starts, a card asks whether to record. During the meeting the menu bar icon is red.
+      <small>When a meeting starts, a card asks whether to record. During the meeting a red bar at the top of the screen
+      shows the time recorded, with Pause and Stop; it is hidden from screen sharing. When the notes are ready, it offers to open them.
       About a minute after the meeting ends, the transcript and notes appear here. In Zoom, the other speakers are
       named when the meeting window shows who is talking (speaker view works best); in
       Google Meet or Teams, turn on live captions. Meetings on your calendar get the event's title. Click a speaker chip in any
@@ -471,6 +475,7 @@ async function status() {
   let state, sub, kind;
   if (!s) { state = "Dashboard is offline"; sub = "The background service is not answering."; kind = "off"; }
   else if (!s.app_running) { state = "Recorder is not running"; sub = "Open MeetingTranscriber from Applications."; kind = "off"; }
+  else if (s.recording && s.paused) { state = "Paused"; sub = `${clock(s.seconds)} recorded · nothing is being recorded now`; kind = "paused"; }
   else if (s.recording) { state = `Recording ${s.app || ""}`.trim(); sub = clock(s.seconds); kind = "recording"; }
   else if (s.transcribing) { state = "Writing up the last meeting"; sub = "Transcript and notes appear in about a minute."; kind = "transcribing"; }
   else { state = "Ready"; sub = config.autoDetect === false ? "Automatic detection is off." : "Waiting for your next meeting."; kind = "idle"; }
@@ -481,6 +486,9 @@ async function status() {
   $("record").textContent = s?.recording ? "Stop" : "Record";
   $("record").className = "btn" + (s?.recording ? " danger" : "");
   $("record").dataset.action = s?.recording ? "stop" : "start";
+  $("pause").hidden = !s?.recording;
+  $("pause").textContent = s?.paused ? "Resume" : "Pause";
+  $("pause").dataset.action = s?.paused ? "resume" : "pause";
   if (lastState === "transcribing" && kind === "idle") { await load(); alerts(); toast("New meeting added"); }
   lastState = kind;
 }
@@ -565,10 +573,10 @@ document.addEventListener("click", async event => {
     view = target.id === "tab-actions" ? "actions" : "settings";
     document.body.classList.add("detail"); renderPage(); document.querySelector("main").scrollTop = 0;
   }
-  if (target.id === "record") {
+  if (target.id === "record" || target.id === "pause") {
     target.disabled = true;
     await api("/api/record", {action: target.dataset.action});
-    toast(target.dataset.action === "start" ? "Recording started" : "Recording stopped");
+    toast({start: "Recording started", stop: "Recording stopped", pause: "Paused", resume: "Recording again"}[target.dataset.action]);
     setTimeout(() => { target.disabled = false; status(); }, 2500);
   }
 });
@@ -615,6 +623,8 @@ document.addEventListener("keydown", event => {
 
 (async () => {
   config = await api("/api/settings").catch(() => ({}));
+  const wanted = new URLSearchParams(location.search).get("open");   // the recorder's "Open notes"
+  if (wanted) { selected = wanted; document.body.classList.add("detail"); history.replaceState(null, "", location.pathname); }
   await load();
   status();
   alerts();

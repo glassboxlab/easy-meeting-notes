@@ -21,6 +21,9 @@ let logURL = supportDir.appendingPathComponent("app.log")
 let startNote = Notification.Name("local.meeting-transcriber.start")
 let stopNote = Notification.Name("local.meeting-transcriber.stop")
 let dumpNote = Notification.Name("local.meeting-transcriber.dump-ui")
+let pauseNote = Notification.Name("local.meeting-transcriber.pause")
+let resumeNote = Notification.Name("local.meeting-transcriber.resume")
+let liveURL = supportDir.appendingPathComponent("live.json")  // what the recorder is doing now, for the dashboard
 
 let logQueue = DispatchQueue(label: "log")
 func log(_ message: String) {
@@ -317,7 +320,7 @@ final class UIWatcher {
     private var last = Set<String>()
     private var lastTiles: [String]?
 
-    init?(pid: pid_t, url: URL, sessionStart: TimeInterval, browser: Bool = false) {
+    init?(pid: pid_t, url: URL, clock: SessionClock, browser: Bool = false) {
         guard AXIsProcessTrusted() else {
             log("speaker names: Accessibility permission is missing")
             return nil
@@ -332,14 +335,14 @@ final class UIWatcher {
         }
         timer.schedule(deadline: .now(), repeating: browser ? 1.0 : 0.5)
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, !clock.isPaused else { return }
             let window = windowText(pid: pid, onlyMeetingWindows: browser)
             let now = Set(window.lines.map(\.text))
             let added = now.subtracting(self.last), removed = self.last.subtracting(now)
             guard !added.isEmpty || !removed.isEmpty || window.tiles != self.lastTiles else { return }
             self.last = now
             self.lastTiles = window.tiles
-            let seconds = ((ProcessInfo.processInfo.systemUptime - sessionStart) * 100).rounded() / 100
+            let seconds = (clock.now() * 100).rounded() / 100
             let entry: [String: Any] = [
                 "t": seconds, "add": added.sorted(), "remove": removed.sorted(), "tiles": window.tiles,
             ]
@@ -358,6 +361,33 @@ final class UIWatcher {
     }
 }
 
+// MARK: - Session clock
+
+/// Seconds of recorded time since the session started. Stands still while the recording is
+/// paused, so the paused stretch is cut out of the audio instead of becoming silence.
+final class SessionClock {
+    private let lock = NSLock()
+    private let start = ProcessInfo.processInfo.systemUptime
+    private var pausedTotal = 0.0
+    private var pausedAt: TimeInterval?
+
+    func now() -> TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return (pausedAt ?? ProcessInfo.processInfo.systemUptime) - start - pausedTotal
+    }
+    var isPaused: Bool { lock.lock(); defer { lock.unlock() }; return pausedAt != nil }
+    var pausedSeconds: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return pausedTotal + (pausedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0)
+    }
+    func pause() { lock.lock(); if pausedAt == nil { pausedAt = ProcessInfo.processInfo.systemUptime }; lock.unlock() }
+    func resume() {
+        lock.lock()
+        if let at = pausedAt { pausedTotal += ProcessInfo.processInfo.systemUptime - at; pausedAt = nil }
+        lock.unlock()
+    }
+}
+
 // MARK: - Track writer
 
 /// Writes one 16 kHz mono WAV. Input may arrive at any rate and channel count; gaps are
@@ -371,12 +401,12 @@ final class TrackWriter {
         interleaved: false)!
     private var converter: AVAudioConverter?
     private var sourceRate = 0.0
-    private let sessionStart: TimeInterval
+    private let clock: SessionClock
     private var written: Int64 = 0
     private var warnedFormat = false
     private(set) var peak: Float = 0
 
-    init(url: URL, sessionStart: TimeInterval) throws {
+    init(url: URL, clock: SessionClock) throws {
         // A plain WAV written by hand and flushed to disk every few seconds, so that a crash
         // or power loss keeps everything recorded so far. The two length fields in the
         // header are filled in on close; process_meeting.py repairs them after a crash.
@@ -396,7 +426,7 @@ final class TrackWriter {
         try header.write(to: url)
         file = try FileHandle(forWritingTo: url)
         file?.seekToEndOfFile()
-        self.sessionStart = sessionStart
+        self.clock = clock
     }
 
     func append(_ list: UnsafePointer<AudioBufferList>, _ asbd: AudioStreamBasicDescription) {
@@ -457,13 +487,13 @@ final class TrackWriter {
             output = converted
         }
         guard output.frameLength > 0 else { return }
-        pad(until: ProcessInfo.processInfo.systemUptime, incoming: Int64(output.frameLength))
+        pad(until: clock.now(), incoming: Int64(output.frameLength))
         write(output)
     }
 
-    /// Fill with silence up to the session clock (used for late starts, device switches and the tail).
-    func pad(until uptime: TimeInterval, incoming: Int64 = 0) {
-        let expected = Int64((uptime - sessionStart) * TrackWriter.rate) - incoming
+    /// Fill with silence up to `time` on the session clock (late starts, device switches, the tail).
+    func pad(until time: TimeInterval, incoming: Int64 = 0) {
+        let expected = Int64(time * TrackWriter.rate) - incoming
         var gap = expected - written
         if written > 0 && incoming > 0 && gap < 8000 { return }
         while gap > 0 {
@@ -635,7 +665,7 @@ final class DeviceCapture {
 final class Session {
     let directory: URL
     let startDate = Date()
-    let startUptime = ProcessInfo.processInfo.systemUptime
+    let clock = SessionClock()
     let app: String
     let manual: Bool
     let event = currentEvent()
@@ -667,23 +697,41 @@ final class Session {
         try JSONSerialization.data(withJSONObject: begun).write(to: directory.appendingPathComponent("start.json"))
         system = DeviceCapture(
             writer: try TrackWriter(
-                url: directory.appendingPathComponent("system.wav"), sessionStart: startUptime),
+                url: directory.appendingPathComponent("system.wav"), clock: clock),
             label: "system")
         microphone = DeviceCapture(
             writer: try TrackWriter(
-                url: directory.appendingPathComponent("mic.wav"), sessionStart: startUptime),
+                url: directory.appendingPathComponent("mic.wav"), clock: clock),
             label: "mic")
         if system?.startSystemAudio() != true { log("system audio is not being recorded") }
     }
 
-    var duration: TimeInterval { ProcessInfo.processInfo.systemUptime - startUptime }
+    /// Recorded time; the clock stands still while paused.
+    var duration: TimeInterval { clock.now() }
+    var paused: Bool { clock.isPaused }
+
+    /// Stops both captures and the clock; nothing is recorded until resume().
+    func pause() {
+        guard !paused else { return }
+        clock.pause()
+        system?.stop()
+        microphone?.stop()
+        log("recording paused")
+    }
+
+    /// The captures restart on the next follow(), which the app calls every second.
+    func resume() {
+        guard paused else { return }
+        clock.resume()
+        log("recording resumed")
+    }
 
     /// Start logging the meeting app's window text, if the app is one that shows speakers.
     func watchUI(bundleID: String?) {
         guard ui == nil, let app = meetingApp(using: bundleID) else { return }
         ui = UIWatcher(
             pid: app.processIdentifier, url: directory.appendingPathComponent("ui.jsonl"),
-            sessionStart: startUptime, browser: browsers.contains(app.bundleIdentifier ?? ""))
+            clock: clock, browser: browsers.contains(app.bundleIdentifier ?? ""))
         if ui != nil { log("speaker names: watching \(app.bundleIdentifier ?? "?")") }
     }
 
@@ -691,6 +739,7 @@ final class Session {
     /// `capture` is false while you are muted in the meeting app: the microphone track then
     /// gets silence, so nothing you say while muted reaches the transcript.
     func follow(input wanted: AudioObjectID?, capture: Bool = true) {
+        if paused { return }
         if let microphone, !capture {
             if microphone.device != 0 {
                 microphone.stop()
@@ -716,7 +765,8 @@ final class Session {
 
     /// Stops both captures, closes the files and writes meta.json.
     func finish() {
-        let end = ProcessInfo.processInfo.systemUptime
+        let end = clock.now()
+        let pausedSeconds = clock.pausedSeconds
         ui?.stop()
         ui = nil
         var peaks: [String: Float] = [:]
@@ -735,8 +785,9 @@ final class Session {
         iso.timeZone = .current
         var meta: [String: Any] = [
             "start": iso.string(from: startDate),
-            "end": iso.string(from: startDate.addingTimeInterval(end - startUptime)),
-            "duration_seconds": Int(end - startUptime),
+            "end": iso.string(from: Date()),
+            "duration_seconds": Int(end),
+            "paused_seconds": Int(pausedSeconds),
             "app": app,
             "trigger": manual ? "manual" : "auto",
             "consent": consent,
@@ -750,6 +801,152 @@ final class Session {
     }
 }
 
+// MARK: - Recording bar
+
+/// A small floating bar at the top of the screen. While recording it shows a pulsing red dot,
+/// the time recorded, Pause/Resume and Stop; afterwards it says the notes are being written
+/// and then offers to open them. Hidden from screen sharing, like the prompt.
+final class RecordingBar {
+    var onPause: () -> Void = {}
+    var onStop: () -> Void = {}
+    var onOpen: (String) -> Void = { _ in }
+    private var panel: NSPanel?
+    private let dot = NSView()
+    private let label = NSTextField(labelWithString: "")
+    private let first = NSButton(title: "", target: nil, action: nil)
+    private let second = NSButton(title: "", target: nil, action: nil)
+    private var mode = ""
+    private var readyID = ""
+    private var blink = false
+    private let size = NSSize(width: 430, height: 46)
+
+    private func build() -> NSPanel {
+        if let panel { return panel }
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        let card = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        card.material = .hudWindow
+        card.state = .active
+        card.blendingMode = .behindWindow
+        card.wantsLayer = true
+        card.layer?.cornerRadius = size.height / 2
+        card.layer?.masksToBounds = true
+        card.layer?.borderWidth = 1.5
+        panel.contentView = card
+        dot.frame = NSRect(x: 18, y: 16, width: 14, height: 14)
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 7
+        label.frame = NSRect(x: 42, y: 13, width: 196, height: 20)
+        label.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        label.lineBreakMode = .byTruncatingTail
+        first.frame = NSRect(x: 242, y: 8, width: 92, height: 30)
+        second.frame = NSRect(x: 334, y: 8, width: 84, height: 30)
+        for button in [first, second] {
+            button.bezelStyle = .rounded
+            button.controlSize = .large
+            button.target = self
+        }
+        first.action = #selector(firstClicked)
+        second.action = #selector(secondClicked)
+        for view in [dot, label, first, second] { card.addSubview(view) }
+        if let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.midX - size.width / 2, y: screen.maxY - 8))
+        }
+        self.panel = panel
+        return panel
+    }
+
+    private func show(_ color: NSColor) {
+        let panel = build()
+        dot.layer?.backgroundColor = color.cgColor
+        (panel.contentView as? NSVisualEffectView)?.layer?.borderColor = color.withAlphaComponent(0.8).cgColor
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    func showRecording(app: String, seconds: Int, paused: Bool) {
+        let time = String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        if paused {
+            show(.systemOrange)
+            dot.alphaValue = 1
+            label.stringValue = "Paused · \(time)"
+        } else {
+            show(.systemRed)
+            blink.toggle()
+            dot.alphaValue = blink ? 1 : 0.35
+            label.stringValue = "REC \(app) · \(time)"
+        }
+        label.textColor = paused ? .systemOrange : .labelColor
+        first.title = paused ? "Resume" : "Pause"
+        first.bezelColor = paused ? .systemRed : nil
+        second.title = "Stop"
+        first.isHidden = false
+        second.isHidden = false
+        mode = "recording"
+    }
+
+    func showWriting() {
+        show(.systemBlue)
+        dot.alphaValue = 1
+        label.textColor = .labelColor
+        label.stringValue = "Writing up the notes…"
+        first.isHidden = true
+        second.title = "Hide"
+        second.isHidden = false
+        mode = "writing"
+    }
+
+    func showReady(title: String, id: String) {
+        show(.systemGreen)
+        dot.alphaValue = 1
+        label.textColor = .labelColor
+        label.stringValue = "Notes ready: \(title)"
+        label.toolTip = title
+        first.title = "Open notes"
+        first.bezelColor = .systemGreen
+        first.isHidden = false
+        second.title = "Close"
+        second.isHidden = false
+        readyID = id
+        mode = "ready"
+    }
+
+    func showFailed() {
+        show(.systemOrange)
+        dot.alphaValue = 1
+        label.stringValue = "Notes failed; audio kept"
+        first.title = "Details"
+        first.bezelColor = nil
+        first.isHidden = false
+        second.title = "Close"
+        readyID = ""
+        mode = "ready"
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        mode = ""
+    }
+
+    @objc private func firstClicked() {
+        if mode == "recording" { onPause() } else if mode == "ready" { onOpen(readyID); hide() }
+    }
+
+    @objc private func secondClicked() {
+        if mode == "recording" { onStop() } else { hide() }
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -758,7 +955,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let statusLine = NSMenuItem(title: "Idle", action: nil, keyEquivalent: "")
     private let toggleItem = NSMenuItem(title: "Start Recording", action: #selector(toggleRecording), keyEquivalent: "r")
+    private let pauseItem = NSMenuItem(title: "Pause Recording", action: #selector(togglePause), keyEquivalent: "p")
     private let autoItem = NSMenuItem(title: "Auto-detect Meetings", action: #selector(toggleAuto), keyEquivalent: "")
+    private let bar = RecordingBar()
+    private var liveWritten = ""
     private var session: Session?
     private var micBusySince: TimeInterval?
     private var micFreeSince: TimeInterval?
@@ -779,7 +979,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusLine.isEnabled = false
         menu.addItem(statusLine)
         menu.addItem(.separator())
-        for item in [toggleItem, autoItem] {
+        for item in [toggleItem, pauseItem, autoItem] {
             item.target = self
             menu.addItem(item)
         }
@@ -797,6 +997,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.addObserver(self, selector: #selector(remoteStart), name: startNote, object: nil)
         center.addObserver(self, selector: #selector(remoteStop), name: stopNote, object: nil)
         center.addObserver(self, selector: #selector(dumpUI), name: dumpNote, object: nil)
+        center.addObserver(self, selector: #selector(remotePause), name: pauseNote, object: nil)
+        center.addObserver(self, selector: #selector(remoteResume), name: resumeNote, object: nil)
+        bar.onPause = { [weak self] in self?.togglePause() }
+        bar.onStop = { [weak self] in self?.stopRecording(reason: "stopped from the recording bar") }
+        bar.onOpen = { [weak self] id in self?.openNotes(id) }
 
         // Needed to read who is talking from the meeting app's window.
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -819,7 +1024,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let probe = DeviceCapture(
                 writer: try! TrackWriter(
                     url: FileManager.default.temporaryDirectory.appendingPathComponent("mt-probe.wav"),
-                    sessionStart: ProcessInfo.processInfo.systemUptime),
+                    clock: SessionClock()),
                 label: "probe")
             if probe.startSystemAudio() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -1065,11 +1270,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         log("recording stopped after \(Int(finished.duration)) s (\(reason))")
         if !finished.manual && !config.askFirst && finished.duration - config.stopGrace < config.minMeeting {
             log("discarded: shorter than \(Int(config.minMeeting)) s")
+            bar.hide()
             try? FileManager.default.removeItem(at: finished.directory)
         } else {
+            bar.showWriting()
             enqueue(finished.directory)
         }
         refresh()
+    }
+
+    /// After a write-up: a card that opens the new notes, or says what went wrong.
+    private func showResult(_ directory: URL) {
+        let done = directory.appendingPathComponent("done")
+        guard let target = (try? String(contentsOf: done, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty
+        else {
+            bar.showFailed()
+            return
+        }
+        let root = URL(fileURLWithPath: config.transcriptsDir).resolvingSymlinksInPath().path
+        let full = URL(fileURLWithPath: target).resolvingSymlinksInPath().path
+        let id = full.hasPrefix(root + "/") ? String(full.dropFirst(root.count + 1)) : ""
+        var title = URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+        if let text = try? String(contentsOfFile: target, encoding: .utf8),
+            let heading = text.split(separator: "\n").first(where: { $0.hasPrefix("# ") })
+        {
+            title = String(heading.dropFirst(2))
+        }
+        bar.showReady(title: title, id: id)
+        log("notes ready: \(title)")
+    }
+
+    private func openNotes(_ id: String) {
+        var parts = URLComponents(string: "http://localhost:8377/")!
+        if !id.isEmpty { parts.queryItems = [URLQueryItem(name: "open", value: id)] }
+        NSWorkspace.shared.open(parts.url!)
+    }
+
+    @objc private func togglePause() {
+        guard let session else { return }
+        if session.paused { session.resume() } else { session.pause() }
+        refresh()
+    }
+
+    @objc private func remotePause() { session?.pause(); refresh() }
+    @objc private func remoteResume() { session?.resume(); refresh() }
+
+    /// live.json tells the dashboard (and other local pages) what is happening, including a pause,
+    /// which the audio files alone cannot show.
+    private func writeLive() {
+        var live: [String: Any] = ["recording": session != nil]
+        if let session {
+            live["paused"] = session.paused
+            live["app"] = session.app
+            live["seconds"] = Int(session.duration)
+            live["at"] = Int(Date().timeIntervalSince1970)   // fresh every second, even while paused
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: live, options: [.sortedKeys]),
+            let text = String(data: data, encoding: .utf8), text != liveWritten
+        else { return }
+        liveWritten = text
+        try? data.write(to: liveURL, options: .atomic)
     }
 
     /// Runs process_meeting.py for one recording, or for everything unfinished when nil.
@@ -1101,6 +1362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self.pending -= 1
                 if directory != nil || !summary.isEmpty { self.lastResult = summary }
+                if let directory, self.session == nil { self.showResult(directory) }
                 self.refresh()
             }
         }
@@ -1112,8 +1374,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let symbol: String
         if let session {
             let minutes = Int(session.duration) / 60
-            statusLine.title = "Recording \(session.app), \(minutes) min"
-            symbol = "record.circle.fill"
+            statusLine.title = session.paused ? "Paused \(session.app), \(minutes) min recorded" : "Recording \(session.app), \(minutes) min"
+            symbol = session.paused ? "pause.circle.fill" : "record.circle.fill"
         } else if prompt != nil {
             statusLine.title = "\(promptApp) meeting detected, waiting for your answer"
             symbol = "questionmark.circle"
@@ -1127,8 +1389,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Meeting Transcriber")
         image?.isTemplate = session == nil
         statusItem.button?.image = image
-        statusItem.button?.contentTintColor = session == nil ? nil : .systemRed
+        statusItem.button?.contentTintColor = session == nil ? nil : (session!.paused ? .systemOrange : .systemRed)
         toggleItem.title = session == nil ? "Start Recording" : "Stop Recording"
+        pauseItem.title = session?.paused == true ? "Resume Recording" : "Pause Recording"
+        pauseItem.isHidden = session == nil
+        if let session { bar.showRecording(app: session.app, seconds: Int(session.duration), paused: session.paused) }
+        writeLive()
         autoItem.state = config.autoDetect ? .on : .off
     }
 
@@ -1191,7 +1457,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 // `MeetingTranscriber --start` / `--stop` control the running app from a terminal.
 let arguments = CommandLine.arguments.dropFirst()
-let commands = ["--start": startNote, "--stop": stopNote, "--dump-ui": dumpNote]
+let commands = [
+    "--start": startNote, "--stop": stopNote, "--pause": pauseNote, "--resume": resumeNote, "--dump-ui": dumpNote,
+]
 if let command = arguments.first, let note = commands[command] {
     DistributedNotificationCenter.default().postNotificationName(
         note, object: nil, userInfo: nil,

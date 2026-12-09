@@ -44,7 +44,7 @@ SETTINGS = {
     "initialPrompt": (str, lambda v: len(v) <= 800),
     "myName": (str, lambda v: 0 < len(v) <= 40 and not re.search(r"[*:\n]", v)),
     "myAliases": (str, lambda v: len(v) <= 200),
-    "keepAudioDays": (int, lambda v: 1 <= v <= 365),
+    "keepAudioDays": (int, lambda v: 0 <= v <= 365),
 }
 # Other local pages allowed to read meetings and tick action items: "trustedOrigins" in
 # config.json, for example ["http://localhost:7777"]. Nobody by default.
@@ -178,6 +178,14 @@ def recorder_status():
                     status["seconds"] = int((dt.datetime.now(started.tzinfo) - started).total_seconds())
                 except (OSError, ValueError, KeyError):
                     pass
+    # The app's own account of the moment, which also knows about a pause.
+    try:
+        live = json.loads((pm.SUPPORT / "live.json").read_text())
+        if live.get("recording") and time.time() - live.get("at", 0) < 10:
+            status.update(recording=True, paused=bool(live.get("paused")), app=live.get("app", ""),
+                          seconds=int(live.get("seconds", 0)))
+    except (OSError, ValueError, TypeError):
+        pass
     running = subprocess.run(["pgrep", "-f", str(RECORDER)], capture_output=True)
     status["app_running"] = running.returncode == 0
     return status
@@ -493,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.reply({"error": "bad request"}, 400)
-        if self.path == "/api/record" and body.get("action") in ("start", "stop"):
+        if self.path == "/api/record" and body.get("action") in ("start", "stop", "pause", "resume"):
             subprocess.run([str(RECORDER), f"--{body['action']}"], timeout=10)
             return self.reply({"ok": True})
         if self.path == "/api/reveal" and resolve(body.get("id")):

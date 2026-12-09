@@ -6,8 +6,8 @@ Usage: process_meeting.py <recording directory>   one recording
 
 A recording directory holds system.wav (the other participants), mic.wav (you) and
 meta.json, all written by the MeetingTranscriber app. Only the Markdown transcript goes
-into the git repository; audio stays in Application Support and is deleted after
-`keepAudioDays`.
+into the git repository; audio stays in Application Support and is deleted once the
+transcript is saved (or after `keepAudioDays`, if set above 0).
 """
 
 import array
@@ -37,7 +37,7 @@ DEFAULTS = {
     "initialPrompt": "",       # names and jargon that should be spelled correctly
     "myName": "Me",
     "othersName": "Others",
-    "keepAudioDays": 7,
+    "keepAudioDays": 0,   # 0: delete the audio as soon as the transcript is saved
     "pushToGitHub": False,     # push the transcripts folder's git repository to its remote
     "summarize": True,         # add a summary with the Claude CLI (sends the text to Anthropic)
     "summaryModel": "sonnet",
@@ -509,8 +509,9 @@ def recover(directory):
 
 
 def purge_audio(config):
-    """Delete transcribed recordings older than keepAudioDays."""
-    limit = time.time() - config["keepAudioDays"] * 86400
+    """Delete transcribed recordings older than keepAudioDays; with 0, every transcribed one.
+    Recordings that failed to transcribe have no "done" marker and are always kept."""
+    limit = time.time() - config["keepAudioDays"] * 86400 + 1
     for directory in RECORDINGS.iterdir():
         marker = directory / "done"
         if directory.is_dir() and marker.exists() and marker.stat().st_mtime < limit:
