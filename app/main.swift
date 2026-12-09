@@ -56,6 +56,7 @@ struct Config {
     var minMeeting = 60.0       // shorter auto-detected recordings are thrown away
     var maxMeeting = 8 * 3600.0
     var ignoreBundleIDs: [String] = []
+    var showBar = true          // the recording bar at the top of the screen
 
     static func load() -> Config {
         var config = Config()
@@ -74,6 +75,7 @@ struct Config {
         if let v = json["ignoreBundleIDs"] as? [String] { config.ignoreBundleIDs = v }
         if let v = json["consentNotice"] as? String, !v.isEmpty { config.consentNotice = v }
         if let v = json["consentPrompt"] as? Bool { config.consentPrompt = v }
+        if let v = json["showRecordingBar"] as? Bool { config.showBar = v }
         return config
     }
 }
@@ -810,15 +812,17 @@ final class RecordingBar {
     var onPause: () -> Void = {}
     var onStop: () -> Void = {}
     var onOpen: (String) -> Void = { _ in }
+    var onHide: () -> Void = {}
     private var panel: NSPanel?
     private let dot = NSView()
     private let label = NSTextField(labelWithString: "")
     private let first = NSButton(title: "", target: nil, action: nil)
     private let second = NSButton(title: "", target: nil, action: nil)
+    private let close = NSButton(title: "", target: nil, action: nil)
     private var mode = ""
     private var readyID = ""
     private var blink = false
-    private let size = NSSize(width: 430, height: 46)
+    private let size = NSSize(width: 462, height: 46)
 
     private func build() -> NSPanel {
         if let panel { return panel }
@@ -859,7 +863,13 @@ final class RecordingBar {
         }
         first.action = #selector(firstClicked)
         second.action = #selector(secondClicked)
-        for view in [dot, label, first, second] { card.addSubview(view) }
+        close.frame = NSRect(x: 424, y: 11, width: 26, height: 24)
+        close.bezelStyle = .circular
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Hide the bar")
+        close.toolTip = "Hide this bar for this meeting (Pause and Stop stay in the menu bar icon)"
+        close.target = self
+        close.action = #selector(closeClicked)
+        for view in [dot, label, first, second, close] { card.addSubview(view) }
         if let screen = NSScreen.main?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: screen.midX - size.width / 2, y: screen.maxY - 8))
         }
@@ -892,6 +902,7 @@ final class RecordingBar {
         second.title = "Stop"
         first.isHidden = false
         second.isHidden = false
+        close.isHidden = false
         mode = "recording"
     }
 
@@ -903,6 +914,7 @@ final class RecordingBar {
         first.isHidden = true
         second.title = "Hide"
         second.isHidden = false
+        close.isHidden = true
         mode = "writing"
     }
 
@@ -917,6 +929,7 @@ final class RecordingBar {
         first.isHidden = false
         second.title = "Close"
         second.isHidden = false
+        close.isHidden = true
         readyID = id
         mode = "ready"
     }
@@ -929,6 +942,8 @@ final class RecordingBar {
         first.bezelColor = nil
         first.isHidden = false
         second.title = "Close"
+        second.isHidden = false
+        close.isHidden = true
         readyID = ""
         mode = "ready"
     }
@@ -941,6 +956,8 @@ final class RecordingBar {
     @objc private func firstClicked() {
         if mode == "recording" { onPause() } else if mode == "ready" { onOpen(readyID); hide() }
     }
+
+    @objc private func closeClicked() { hide(); onHide() }
 
     @objc private func secondClicked() {
         if mode == "recording" { onStop() } else { hide() }
@@ -958,6 +975,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let pauseItem = NSMenuItem(title: "Pause Recording", action: #selector(togglePause), keyEquivalent: "p")
     private let autoItem = NSMenuItem(title: "Auto-detect Meetings", action: #selector(toggleAuto), keyEquivalent: "")
     private let bar = RecordingBar()
+    private let barItem = NSMenuItem(title: "Show Recording Bar", action: #selector(toggleBar), keyEquivalent: "")
+    private let notesItem = NSMenuItem(title: "Open Latest Notes", action: #selector(openLatestNotes), keyEquivalent: "")
+    private var barHiddenThisMeeting = false
+    private var latestNotes: String?
     private var liveWritten = ""
     private var session: Session?
     private var micBusySince: TimeInterval?
@@ -979,7 +1000,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusLine.isEnabled = false
         menu.addItem(statusLine)
         menu.addItem(.separator())
-        for item in [toggleItem, pauseItem, autoItem] {
+        for item in [toggleItem, pauseItem, autoItem, barItem, notesItem] {
             item.target = self
             menu.addItem(item)
         }
@@ -1002,6 +1023,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bar.onPause = { [weak self] in self?.togglePause() }
         bar.onStop = { [weak self] in self?.stopRecording(reason: "stopped from the recording bar") }
         bar.onOpen = { [weak self] id in self?.openNotes(id) }
+        bar.onHide = { [weak self] in
+            self?.barHiddenThisMeeting = true
+            log("recording bar hidden for this meeting")
+        }
 
         // Needed to read who is talking from the meeting app's window.
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -1251,6 +1276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         closePrompt()
         do {
             session = try Session(app: app, manual: manual, consent: config.consentPrompt ? consent : "")
+            barHiddenThisMeeting = false
             if manual {
                 session?.follow(input: nil)
                 session?.watchUI(bundleID: nil)
@@ -1273,24 +1299,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             bar.hide()
             try? FileManager.default.removeItem(at: finished.directory)
         } else {
-            bar.showWriting()
+            if config.showBar && !barHiddenThisMeeting { bar.showWriting() } else { bar.hide() }
             enqueue(finished.directory)
         }
         refresh()
     }
 
     /// After a write-up: a card that opens the new notes, or says what went wrong.
-    private func showResult(_ directory: URL) {
+    private func showResult(_ directory: URL, display: Bool) {
         let done = directory.appendingPathComponent("done")
         guard let target = (try? String(contentsOf: done, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty
         else {
-            bar.showFailed("Notes failed; audio kept")
+            if display { bar.showFailed("Notes failed; audio kept") }
             return
         }
         guard target.hasSuffix(".md") else {   // "empty": no words were heard
             let kept = FileManager.default.fileExists(atPath: directory.appendingPathComponent("keep").path)
-            bar.showFailed(kept ? "No words heard; audio kept" : "Nothing was said; no notes")
+            if display { bar.showFailed(kept ? "No words heard; audio kept" : "Nothing was said; no notes") }
             return
         }
         let root = URL(fileURLWithPath: config.transcriptsDir).resolvingSymlinksInPath().path
@@ -1302,7 +1328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         {
             title = String(heading.dropFirst(2))
         }
-        bar.showReady(title: title, id: id)
+        latestNotes = id   // the menu's Open Latest Notes, also when the bar is off
+        if display { bar.showReady(title: title, id: id) }
         log("notes ready: \(title)")
     }
 
@@ -1367,7 +1394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self.pending -= 1
                 if directory != nil || !summary.isEmpty { self.lastResult = summary }
-                if let directory, self.session == nil { self.showResult(directory) }
+                if let directory, self.session == nil {
+                    self.showResult(directory, display: self.config.showBar && !self.barHiddenThisMeeting)
+                }
                 self.refresh()
             }
         }
@@ -1398,7 +1427,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggleItem.title = session == nil ? "Start Recording" : "Stop Recording"
         pauseItem.title = session?.paused == true ? "Resume Recording" : "Pause Recording"
         pauseItem.isHidden = session == nil
-        if let session { bar.showRecording(app: session.app, seconds: Int(session.duration), paused: session.paused) }
+        if let session {
+            if config.showBar && !barHiddenThisMeeting {
+                bar.showRecording(app: session.app, seconds: Int(session.duration), paused: session.paused)
+            } else {
+                bar.hide()
+            }
+        }
+        barItem.state = config.showBar && !(session != nil && barHiddenThisMeeting) ? .on : .off
+        notesItem.isHidden = latestNotes == nil
         writeLive()
         autoItem.state = config.autoDetect ? .on : .off
     }
@@ -1425,6 +1462,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         try? out.write(to: supportDir.appendingPathComponent("ui-dump.txt"), atomically: true, encoding: .utf8)
         log("wrote ui-dump.txt")
+    }
+
+    /// Shows the bar again after × during a meeting; otherwise turns the bar on or off for good.
+    @objc private func toggleBar() {
+        if session != nil && barHiddenThisMeeting && config.showBar {
+            barHiddenThisMeeting = false
+        } else {
+            config.showBar.toggle()
+            saveSetting("showRecordingBar", config.showBar)
+            if !config.showBar { bar.hide() }
+        }
+        refresh()
+    }
+
+    @objc private func openLatestNotes() { openNotes(latestNotes ?? "") }
+
+    private func saveSetting(_ key: String, _ value: Any) {
+        var json: [String: Any] = [:]
+        if let data = try? Data(contentsOf: configURL),
+            let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            json = existing
+        }
+        json[key] = value
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: configURL)
+        }
     }
 
     @objc private func toggleAuto() {

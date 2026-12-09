@@ -36,6 +36,7 @@ TURN = re.compile(r"^\*\*(\[[\d:]+\] )?([^*]+):\*\* ")
 # Settings the page may change: key -> (type, check).
 SETTINGS = {
     "askBeforeRecording": (bool, None),
+    "showRecordingBar": (bool, None),
     "promptCountdownSeconds": (int, lambda v: 0 <= v <= 600),
     "autoDetect": (bool, None),
     "summarize": (bool, None),
@@ -410,6 +411,7 @@ def settings(body=None):
         "promptCountdownSeconds": config.get("promptCountdownSeconds", 30),
         "consentPrompt": config.get("consentPrompt", True),
         "autoDetect": config.get("autoDetect", True),
+        "showRecordingBar": config.get("showRecordingBar", True),
         "myAliases": config.get("myAliases", ""),
     }
 

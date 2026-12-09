@@ -400,6 +400,7 @@ function renderSettings() {
     <div class="meta">Changes are saved as you make them and apply from the next meeting.</div>
     <div class="label">Recording</div><div class="card">
       ${toggle("autoDetect", "Notice meetings automatically", "Watches for Zoom, Teams, a browser call or any app that starts using the microphone.")}
+      ${toggle("showRecordingBar", "Show the recording bar", "A bar at the top of the screen with the time recorded, Pause and Stop, then Open notes. Turn off to keep only the menu bar icon; the × on the bar hides it for one meeting.")}
       ${config.consentPrompt === false
         ? toggle("askBeforeRecording", "Ask before recording", "Shows a card in the corner of the screen with Record now and Don't record.")
         : toggle("askBeforeRecording", "Ask before recording", "Shows a card in the corner with Don't record, Copy notice (a message to paste into the meeting chat) and All agreed: record. Keep this on: recording people without their consent is illegal in many places.")}

@@ -121,7 +121,9 @@ there.
    and asks `claude -p` for notes to put on top.
 
 While recording, a red bar at the top of the screen shows the time recorded with **Pause**
-and **Stop** (it is hidden from screen sharing). Paused time is left out of the recording.
+and **Stop** (macOS is asked to keep it out of screen sharing). The **×** hides it for that
+meeting; "Show the recording bar" in Settings turns it off for good, leaving only the menu bar
+icon. Paused time is left out of the recording.
 When the notes are written, the bar turns green with **Open notes**. The menu bar icon also
 turns red (orange while paused). Its menu has a manual Start/Stop and Pause/Resume (for a
 webinar or anything where your microphone stays closed), a switch for auto-detection,
@@ -195,6 +197,7 @@ the dashboard.
 | --- | --- | --- |
 | `autoDetect` | `true` | Notice when another app uses the microphone |
 | `askBeforeRecording` | `true` | Show a prompt before recording a detected meeting |
+| `showRecordingBar` | `true` | The bar at the top of the screen while recording and when notes are ready. `false` keeps only the menu bar icon (its menu has Pause and Open Latest Notes) |
 | `promptCountdownSeconds` | `30` | How long the prompt waits for an answer. With no answer the meeting is not recorded (with `consentPrompt` off, it is recorded). `0` keeps the prompt up until you click |
 | `consentPrompt` | `true` | The prompt asks you to get everyone's OK and offers Copy notice; `false` shows a plain Record now / Don't record prompt |
 | `consentNotice` | a short message | The text "Copy notice" puts on the clipboard, to paste into the meeting chat |
