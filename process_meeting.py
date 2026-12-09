@@ -410,6 +410,10 @@ def process(directory, config):
     turns = merge_turns(lines)
     if not turns:
         (directory / "done").write_text("empty\n")
+        if meta.get("duration_seconds", 0) >= 300:   # a long call with no words is a fault: keep the audio to look at
+            (directory / "keep").write_text("no words in a long recording\n")
+            return (f"nothing was transcribed from {meta.get('duration_seconds', 0) // 60} min of audio; "
+                    f"audio kept in {directory}")
         return "nothing was said, no transcript written"
 
     app = meta.get("app", "Meeting")
@@ -514,7 +518,8 @@ def purge_audio(config):
     limit = time.time() - config["keepAudioDays"] * 86400 + 1
     for directory in RECORDINGS.iterdir():
         marker = directory / "done"
-        if directory.is_dir() and marker.exists() and marker.stat().st_mtime < limit:
+        if directory.is_dir() and marker.exists() and marker.stat().st_mtime < limit \
+                and not (directory / "keep").exists():
             shutil.rmtree(directory, ignore_errors=True)
 
 

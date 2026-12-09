@@ -299,6 +299,13 @@ class AudioCleanup(Base):
         self.assertFalse(done.exists())
         self.assertTrue((failed / "system.wav").exists())
 
+    def test_long_recording_with_no_words_keeps_its_audio(self):
+        folder = self.session(duration_seconds=1452)
+        with mock.patch.object(pm, "transcribe", return_value=[]):
+            self.assertIn("audio kept", pm.process(folder, self.config))
+        pm.purge_audio(self.config)
+        self.assertTrue((folder / "system.wav").exists())
+
     def test_days_setting_keeps_recent_audio(self):
         folder = self.session()
         (folder / "done").write_text("x.md\n")

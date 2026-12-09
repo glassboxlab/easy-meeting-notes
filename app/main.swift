@@ -921,10 +921,10 @@ final class RecordingBar {
         mode = "ready"
     }
 
-    func showFailed() {
+    func showFailed(_ message: String) {
         show(.systemOrange)
         dot.alphaValue = 1
-        label.stringValue = "Notes failed; audio kept"
+        label.stringValue = message
         first.title = "Details"
         first.bezelColor = nil
         first.isHidden = false
@@ -1285,7 +1285,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let target = (try? String(contentsOf: done, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty
         else {
-            bar.showFailed()
+            bar.showFailed("Notes failed; audio kept")
+            return
+        }
+        guard target.hasSuffix(".md") else {   // "empty": no words were heard
+            let kept = FileManager.default.fileExists(atPath: directory.appendingPathComponent("keep").path)
+            bar.showFailed(kept ? "No words heard; audio kept" : "Nothing was said; no notes")
             return
         }
         let root = URL(fileURLWithPath: config.transcriptsDir).resolvingSymlinksInPath().path
