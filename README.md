@@ -1,7 +1,5 @@
 # Easy Meeting Notes
 
-[中文说明](./README_CN.md)
-
 [![checks](https://github.com/rzhao999/easy-meeting-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/rzhao999/easy-meeting-notes/actions/workflows/ci.yml)
 
 Meeting notes written on your Mac, with no bot in the call.
