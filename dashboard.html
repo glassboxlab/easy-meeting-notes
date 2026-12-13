@@ -60,6 +60,7 @@
   .search input { width: 100%; padding: 8px 30px 8px 11px; border: 1px solid var(--line); border-radius: 9px;
     background: var(--bg); outline: none; }
   .search input:focus { border-color: var(--accent); }
+  .search input:not(:placeholder-shown) + kbd { display: none; }
   .search kbd { position: absolute; right: 9px; top: 8px; font: 12px ui-monospace, monospace; color: var(--muted);
     border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
   .tabs { display: flex; gap: 4px; margin-top: 10px; }
@@ -116,6 +117,13 @@
   .welcome h2 { font-size: 22px; margin-bottom: 6px; }
   .welcome ol { padding-left: 20px; } .welcome li { margin: 8px 0; }
 
+  .menu { position: relative; }
+  .menu summary { list-style: none; cursor: pointer; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 180px; padding: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+  .menu-items a { display: block; padding: 7px 10px; border-radius: 7px; color: var(--text); text-decoration: none; font-size: 14px; }
+  .menu-items a:hover { background: var(--accent-soft); color: var(--accent); }
   .alerts:empty { display: none; }
   .alert { border: 1px solid var(--line); border-left: 4px solid #d99a00; background: var(--panel); border-radius: 10px;
     padding: 10px 14px; margin-bottom: 10px; font-size: 14px; }
@@ -188,7 +196,7 @@
       <button class="btn" id="record" hidden></button>
     </div>
     <div class="search">
-      <input type="search" id="search" placeholder="Search all meetings" autocomplete="off" aria-label="Search all meetings">
+      <input type="search" id="search" placeholder="Search all meetings" title="Finds meetings that contain every word; put an exact phrase in quotes" autocomplete="off" aria-label="Search all meetings">
       <kbd>/</kbd>
     </div>
     <div class="tabs">
@@ -213,17 +221,21 @@ const isMe = name => name === (config.myName || "Me");
 function inline(text) {
   let html = escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  if (query) {
-    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  const terms = searchTerms(query).map(t => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (terms.length) {
+    const pattern = new RegExp(terms.join("|"), "gi");
     html = html.replace(/>[^<]*|^[^<]+/g, part => part.replace(pattern, m => `<mark>${m}</mark>`));
   }
   return html;
 }
+/* The same terms the server searches for: "quoted phrases" whole, other words one by one. */
+const searchTerms = q => [...q.matchAll(/"([^"]+)"|(\S+)/g)].map(m => (m[1] || m[2]).toLowerCase());
 async function api(path, body) {
   const response = await fetch(path, body ? {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
   } : undefined);
-  return response.json();
+  try { return await response.json(); }
+  catch { return {error: `The dashboard answered ${response.status} without data.`}; }
 }
 function toast(message) {
   $("toast").textContent = message;
@@ -269,7 +281,7 @@ function task(id, action) {
   const text = due ? action.text.replace(/\s*\(due \d{4}-\d{2}-\d{2}\)/, "") : action.text;
   const label = due && new Date(due + "T12:00").toLocaleDateString(undefined, {month: "short", day: "numeric"});
   return `<label class="task ${action.done ? "done" : ""}">
-    <input type="checkbox" data-id="${escapeHtml(id)}" data-line="${action.line}" ${action.done ? "checked" : ""}>
+    <input type="checkbox" data-id="${escapeHtml(id)}" data-line="${action.line}" data-text="${escapeHtml(action.text)}" ${action.done ? "checked" : ""}>
     <span>${inline(text)}${onlyMine && ownerOf(action.text) === "none" ? `<span class="due" style="background:transparent;border:1px solid var(--line);color:var(--muted)">no owner</span>` : ""}${due ? `<span class="due ${!action.done && due < today() ? "late" : ""}">due ${label}</span>` : ""}</span></label>`;
 }
 /* Whose an item is: "mine" when the owner (before the first colon, or "Name to ...") is one
@@ -322,7 +334,11 @@ function renderMeeting(m) {
       ${!m.has_notes && m.words ? `<button class="btn primary" data-do="notes">Write notes with Claude</button>` : ""}
       ${m.has_notes && m.words ? `<button class="btn" data-do="jump">Jump to transcript ↓</button>` : ""}
       <span class="spacer"></span>
-      <button class="btn" data-do="reveal" title="Show the file in Finder">Show file</button>
+      <details class="menu"><summary class="btn">Export</summary><div class="menu-items">
+        <a href="/api/export?format=md&id=${encodeURIComponent(m.id)}" download>Markdown (.md)</a>
+        <a href="/api/export?format=txt&id=${encodeURIComponent(m.id)}" download>Plain text (.txt)</a>
+      </div></details>
+      ${config.demo ? "" : `<button class="btn" data-do="reveal" title="Show the file in Finder">Show file</button>`}
       ${config.github ? `<a class="btn" style="text-decoration:none" target="_blank" rel="noopener"
         href="${escapeHtml(config.github)}/${m.id.split("/").map(encodeURIComponent).join("/")}">GitHub ↗</a>` : ""}
       <button class="btn quiet-danger" data-do="delete">Delete</button>
@@ -369,7 +385,9 @@ function renderActions() {
   const keep = a => (showDone || !a.done) && (!onlyMine || isMine(a.text));
   const total = meetings.reduce((n, m) => n + m.actions.filter(a => !a.done && (!onlyMine || isMine(a.text))).length, 0);
   let html = `<div class="row"><h2 class="title">To do</h2>
-    <button class="link" id="toggle-done">${showDone ? "Hide completed" : "Show completed"}</button></div>
+    <span><a class="link" style="text-decoration:none;margin-right:14px" download
+      href="/api/export/actions.csv?done=${showDone ? 1 : 0}${query ? "&q=" + encodeURIComponent(query) : ""}">Export CSV</a>
+    <button class="link" id="toggle-done">${showDone ? "Hide completed" : "Show completed"}</button></span></div>
     <div class="meta">${total} open action item${total === 1 ? "" : "s"}${onlyMine ? " for you" : " from your meetings"}. Tick one when it is done.</div>
     <div class="filters"><button data-filter="all" class="${onlyMine ? "" : "on"}">Everyone</button>
       <button data-filter="mine" class="${onlyMine ? "on" : ""}">Only mine</button></div>`;
@@ -430,7 +448,7 @@ function renderSettings() {
     <div class="label">How it works</div><div class="card"><div class="setting block">
       <small>When a meeting starts, a card asks whether to record. During the meeting a red bar at the top of the screen
       shows the time recorded, with Pause and Stop; it is hidden from screen sharing. When the notes are ready, it offers to open them.
-      About a minute after the meeting ends, the transcript and notes appear here. In Zoom, the other speakers are
+      When the meeting ends, the transcript and notes are written on this Mac and appear here, usually within a few minutes. In Zoom, the other speakers are
       named when the meeting window shows who is talking (speaker view works best); in
       Google Meet or Teams, turn on live captions. Meetings on your calendar get the event's title. Click a speaker chip in any
       meeting to correct a name.</small></div></div>`;
@@ -440,8 +458,8 @@ function renderWelcome() {
   $("page").innerHTML = `<div class="welcome"><h2>No meetings yet</h2>
     <p class="meta">This page fills in by itself.</p><ol>
     <li>Join a meeting in Zoom, Teams, or a browser.</li>
-    <li>Click <b>Record now</b> on the card that appears in the corner of the screen.</li>
-    <li>About a minute after the meeting ends, the transcript and notes show up here.</li></ol>
+    <li>Tell everyone you are recording, then click <b>All agreed: record</b> on the card that appears in the corner of the screen.</li>
+    <li>When the meeting ends, the transcript and notes are written on this Mac and show up here, usually within a few minutes.</li></ol>
     <p class="meta">To record something right now, use the <b>Record</b> button on the left.</p></div>`;
 }
 
@@ -465,7 +483,8 @@ async function load() {
 }
 
 async function alerts() {
-  const list = await api("/api/health").catch(() => []);
+  let list = await api("/api/health").catch(() => []);
+  if (!Array.isArray(list)) list = [];
   $("alerts").innerHTML = list.map(w => `<div class="alert ${w.level}"><b>${escapeHtml(w.title)}</b>
     ${w.detail ? `<span>${escapeHtml(w.detail)}</span>` : ""}</div>`).join("");
 }
@@ -474,16 +493,17 @@ async function status() {
   const s = await api("/api/status").catch(() => null);
   const box = $("recorder");
   let state, sub, kind;
-  if (!s) { state = "Dashboard is offline"; sub = "The background service is not answering."; kind = "off"; }
+  if (!s || s.error) { state = "Dashboard is offline"; sub = "The background service is not answering."; kind = "off"; }
+  else if (s.demo) { state = "Demo"; sub = "Made-up meetings. Nothing is recorded."; kind = "idle"; }
   else if (!s.app_running) { state = "Recorder is not running"; sub = "Open MeetingTranscriber from Applications."; kind = "off"; }
   else if (s.recording && s.paused) { state = "Paused"; sub = `${clock(s.seconds)} recorded · nothing is being recorded now`; kind = "paused"; }
   else if (s.recording) { state = `Recording ${s.app || ""}`.trim(); sub = clock(s.seconds); kind = "recording"; }
-  else if (s.transcribing) { state = "Writing up the last meeting"; sub = "Transcript and notes appear in about a minute."; kind = "transcribing"; }
+  else if (s.transcribing) { state = "Writing up the last meeting"; sub = "Transcript and notes appear here when done."; kind = "transcribing"; }
   else { state = "Ready"; sub = config.autoDetect === false ? "Automatic detection is off." : "Waiting for your next meeting."; kind = "idle"; }
   box.className = "recorder " + kind;
   $("state").textContent = state;
   $("substate").textContent = sub;
-  $("record").hidden = !s || !s.app_running;
+  $("record").hidden = !s || !s.app_running || s.demo;
   $("record").textContent = s?.recording ? "Stop" : "Record";
   $("record").className = "btn" + (s?.recording ? " danger" : "");
   $("record").dataset.action = s?.recording ? "stop" : "start";
@@ -525,7 +545,9 @@ const actions = {
   },
   async delete() {
     const sure = await ask({title: "Delete this meeting?", ok: "Delete", danger: true,
-      text: `“${current.name}” will be removed here and from GitHub. Older versions stay in the repository's history.`});
+      text: config.demo ? `“${current.name}” will be removed from this demo.`
+        : `“${current.name}” will be removed from this Mac${config.pushToGitHub ? " and from GitHub" : ""}. ` +
+          (config.github || config.pushToGitHub ? "Older versions stay in the repository's history." : "This cannot be undone.")});
     if (!sure) return;
     await api("/api/delete", {id: current.id});
     selected = null;
@@ -536,8 +558,10 @@ const actions = {
 };
 
 document.addEventListener("click", async event => {
+  document.querySelectorAll("details.menu[open]").forEach(menu => { if (!menu.contains(event.target)) menu.open = false; });
   const target = event.target.closest("button, a");
   if (!target) return;
+  if (target.closest(".menu-items")) { target.closest("details").open = false; return; }
   const open = target.closest("[data-open]");
   if (open) {
     selected = open.dataset.open; view = "meetings"; document.body.classList.add("detail");
@@ -595,7 +619,9 @@ document.addEventListener("change", async event => {
     return;
   }
   if (field.type !== "checkbox" || !field.dataset.id) return;
-  const result = await api("/api/toggle", {id: field.dataset.id, line: Number(field.dataset.line)});
+  // The text lets the server find the item even if the file changed since this page loaded.
+  const result = await api("/api/toggle", {id: field.dataset.id, line: Number(field.dataset.line),
+    text: field.dataset.text, done: field.checked});
   if (result.error) { field.checked = !field.checked; return toast("Could not save"); }
   const action = meetings.find(m => m.id === field.dataset.id)?.actions.find(a => a.line === Number(field.dataset.line));
   if (action) action.done = result.done;
@@ -624,6 +650,7 @@ document.addEventListener("keydown", event => {
 
 (async () => {
   config = await api("/api/settings").catch(() => ({}));
+  if (config.demo) document.title = "Demo · Easy Meeting Notes";
   const wanted = new URLSearchParams(location.search).get("open");   // the recorder's "Open notes"
   if (wanted) { selected = wanted; document.body.classList.add("detail"); history.replaceState(null, "", location.pathname); }
   await load();

@@ -5,6 +5,7 @@ Nothing here calls whisper, Claude, GitHub or the real recordings folder.
 """
 
 import array
+import io
 import json
 import time
 import struct
@@ -19,6 +20,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import dashboard  # noqa: E402
 import process_meeting as pm  # noqa: E402
+
+REAL_MODEL_PROBLEM = pm.model_problem
 
 
 def write_wav(path, samples, broken_header=False):
@@ -44,6 +47,7 @@ class Base(unittest.TestCase):
         self.patches = [
             mock.patch.object(pm, "HEALTH", self.tmp / "health.json"),
             mock.patch.object(pm, "RECORDINGS", self.recordings),
+            mock.patch("sys.stdout", new_callable=io.StringIO),   # progress lines, not test output
         ]
         for patch in self.patches:
             patch.start()
@@ -126,12 +130,12 @@ class Process(Base):
         self.assertIn("no summary", status)
 
     def test_calendar_title_attendees_and_recording_link(self):
-        folder = self.session(calendar={"title": "UCI group meeting", "attendees": ["Dana Lee"]})
+        folder = self.session(calendar={"title": "Design review", "attendees": ["Dana Lee"]})
         status, text, summarise = self.run_process(folder, system=[(0, 2, "hi all")])
-        self.assertIn('title: "UCI group meeting"', text)
+        self.assertIn('title: "Design review"', text)
         self.assertIn('attendees: ["Dana Lee"]', text)
         self.assertIn(f"recording: {folder.name}", text)
-        self.assertIn("uci-group-meeting", status)
+        self.assertIn("design-review", status)
         self.assertIn("Dana Lee", summarise.call_args.args[2])
 
 
@@ -151,12 +155,12 @@ class Recovery(Base):
 
 class MissingTools(Base):
     def test_missing_whisper_is_named(self):
-        with mock.patch.object(pm.shutil, "which", return_value=None):
+        with mock.patch.object(pm, "find_whisper", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "brew install whisper-cpp"):
                 pm.transcribe(self.tmp / "a.wav", self.config)
 
     def test_missing_model_is_named(self):
-        with mock.patch.object(pm.shutil, "which", return_value="/x/whisper-cli"):
+        with mock.patch.object(pm, "find_whisper", return_value="/x/whisper-cli"):
             with self.assertRaisesRegex(RuntimeError, "speech model is missing"):
                 pm.transcribe(self.tmp / "a.wav", {**self.config, "whisperModel": str(self.tmp / "none.bin")})
 
@@ -201,8 +205,11 @@ class Dashboard(Base):
         self.patches += [
             mock.patch.object(dashboard, "TRANSCRIPTS", self.repo / "transcripts"),
             mock.patch.object(dashboard, "commit", lambda message: None),
+            # As if whisper and its model were installed, whatever this machine has.
+            mock.patch.object(pm, "find_whisper", return_value="/x/whisper-cli"),
+            mock.patch.object(pm, "model_problem", return_value=""),
         ]
-        for patch in self.patches[-2:]:
+        for patch in self.patches[-4:]:
             patch.start()
         self.note = self.repo / "transcripts" / "m.md"
         self.note.write_text("---\ndate: 2026-12-03\nstart: \"09:00\"\n---\n\n# M\n\n## Notes\n\n### Action items\n"
@@ -244,6 +251,17 @@ class Dashboard(Base):
         self.assertEqual([w["level"] for w in found], ["warn"])
         self.assertIn("Notes are off", found[0]["title"])
 
+    def test_missing_speech_tools_are_warned_about_before_a_meeting_fails(self):
+        config = {**pm.DEFAULTS, "transcriptsDir": str(self.repo / "transcripts"), "summarize": False,
+                  "whisperModel": str(self.tmp / "Models/none.bin")}
+        with mock.patch.object(pm, "find_whisper", return_value=None), \
+                mock.patch.object(pm, "model_problem", REAL_MODEL_PROBLEM), \
+                mock.patch.object(pm, "load_config", return_value=config):
+            found = dashboard.health()
+        self.assertEqual(found[0]["title"], "Meetings cannot be transcribed yet")
+        self.assertIn("brew install whisper-cpp", found[0]["detail"])
+        self.assertIn(str(self.tmp / "Models/none.bin"), found[0]["detail"])
+
     def test_transcripts_folder_reached_through_a_link(self):
         link = self.tmp / "link"
         link.symlink_to(self.repo / "transcripts")
@@ -263,7 +281,7 @@ class Dashboard(Base):
         text = self.note.read_text().replace("---\n\n#", "recording: 2026-12-03_090000\n---\n\n#", 1)
         self.note.write_text(text)
         clip = dashboard.audio_clip(self.note, 0, seconds=2)
-        with wave.open(__import__("io").BytesIO(clip)) as audio:
+        with wave.open(io.BytesIO(clip)) as audio:
             frames = array.array("h", audio.readframes(audio.getnframes()))
         self.assertEqual(len(frames), 32000)
         self.assertEqual(frames[0], 1500)
