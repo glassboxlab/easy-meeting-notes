@@ -3,6 +3,7 @@
 
 Usage: process_meeting.py <recording directory>   one recording
        process_meeting.py --pending               every recording not yet transcribed
+       process_meeting.py --check                 say what is installed and what is missing
 
 A recording directory holds system.wav (the other participants), mic.wav (you) and
 meta.json, all written by the MeetingTranscriber app. Only the Markdown transcript goes
@@ -21,7 +22,9 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import wave
 from pathlib import Path
 
 SUPPORT = Path.home() / "Library/Application Support/MeetingTranscriber"
@@ -75,6 +78,19 @@ HALLUCINATIONS = re.compile(
     r"\[.*\]|\(.*\)|字幕.*|谢谢观看|謝謝觀看|请不吝点赞.*|明镜与点点栏目)\W*$",
     re.IGNORECASE,
 )
+RATE = 16000                # the app writes 16 kHz mono 16-bit WAV
+HEADER = 44                 # bytes before the samples in those WAV files
+# Long tracks are transcribed in parts of about this many seconds, cut where it is quiet,
+# so that memory stays flat and a failure late in a long meeting does not redo the rest.
+CHUNK_SECONDS = 20 * 60
+# Where to look for whisper-cli when it is not on PATH (a launch agent has a short PATH).
+WHISPER_PLACES = ("/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli")
+# Smallest plausible size of each model; anything smaller is an interrupted download.
+MODEL_MIN_BYTES = {"whisperModel": 20_000_000, "vadModel": 500_000}
+
+
+class ConfigError(RuntimeError):
+    """config.json exists but cannot be used."""
 
 
 def record_health(key, ok, detail=""):
@@ -91,49 +107,225 @@ def record_health(key, ok, detail=""):
 
 
 def load_config():
+    """DEFAULTS overlaid with config.json. A broken file is named, not a traceback."""
     config = dict(DEFAULTS)
     path = SUPPORT / "config.json"
     if path.exists():
-        config.update(json.loads(path.read_text()))
+        try:
+            stored = json.loads(path.read_text())
+        except ValueError as error:
+            raise ConfigError(f"{path} is not valid JSON ({error}). Fix it, or delete it to use the defaults.") from None
+        if not isinstance(stored, dict):
+            raise ConfigError(f"{path} must hold a JSON object, like {{\"summarize\": false}}.")
+        config.update(stored)
     config["transcriptsDir"] = str(Path(config["transcriptsDir"]).expanduser())
     return config
 
 
-def transcribe(wav, config):
-    """Run whisper.cpp on one track and return [(start_seconds, end_seconds, text)]."""
-    prefix = wav.with_suffix("")
-    if not shutil.which("whisper-cli"):
-        raise RuntimeError("whisper-cli is not installed. Run: brew install whisper-cpp")
-    if not Path(config["whisperModel"]).exists():
-        raise RuntimeError(f"the speech model is missing: {config['whisperModel']}. Run ./setup.sh in the code folder")
-    command = [
-        "whisper-cli", "-m", config["whisperModel"], "-f", str(wav),
-        "-l", config["language"], "-oj", "-of", str(prefix), "-np",
-        "--max-context", "0", "--suppress-nst",
-    ]
-    if Path(config["vadModel"]).exists():
-        command += ["--vad", "--vad-model", config["vadModel"]]
-    if config["initialPrompt"].strip(" ,"):
-        command += ["--prompt", config["initialPrompt"].strip(" ,")]
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
-    output = prefix.with_suffix(".json")
-    if result.returncode != 0 or not output.exists():
-        raise RuntimeError(f"whisper-cli failed on {wav.name}: {result.stderr[-400:]}")
-    data = json.loads(output.read_text(errors="replace"))
+def write_atomic(path, text):
+    """Write a file so that a reader (the dashboard, the app) never sees half of it."""
+    path = Path(path)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def find_whisper():
+    """Path of whisper-cli, or None."""
+    found = shutil.which("whisper-cli")
+    if found:
+        return found
+    return next((place for place in WHISPER_PLACES if os.access(place, os.X_OK)), None)
+
+
+def model_problem(config, key):
+    """Why the model in config[key] cannot be used, or "" when it looks fine."""
+    path = Path(config[key]).expanduser()
+    if not path.exists():
+        return f"the speech model is missing: {path}. Run ./setup.sh in the code folder to download it"
+    if path.stat().st_size < MODEL_MIN_BYTES.get(key, 1):
+        return (f"the speech model {path.name} is only {path.stat().st_size:,} bytes, so its download was cut off. "
+                "Delete it and run ./setup.sh again")
+    return ""
+
+
+def pcm_frames(wav):
+    """Number of samples in one of the app's WAV files, from its size (the header of a
+    recording cut off by a crash still says 0)."""
+    return max(0, Path(wav).stat().st_size - HEADER) // 2
+
+
+def read_samples(handle, first, count):
+    """`count` samples from sample `first` on, as signed 16-bit integers."""
+    handle.seek(HEADER + first * 2)
+    data = handle.read(count * 2)
+    samples = array.array("h", data[:len(data) - len(data) % 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples
+
+
+def quietest(samples, window):
+    """Index of the start of the quietest `window` samples (lowest peak), stepping by half a
+    window. Among equally quiet windows the last wins, so that with no pause at all the cut
+    stays close to the nominal boundary."""
+    best, best_at = None, 0
+    step = max(1, window // 2)
+    for at in range(0, max(1, len(samples) - window + 1), step):
+        part = samples[at:at + window]
+        peak = max(max(part), -min(part)) if part else 0
+        if best is None or peak <= best:
+            best, best_at = peak, at
+    return best_at
+
+
+def chunk_plan(wav, chunk_seconds=CHUNK_SECONDS, search_seconds=30):
+    """[(first sample, last sample)] covering the whole track in parts of about
+    `chunk_seconds`, each cut at the quietest tenth of a second within `search_seconds`
+    before the nominal boundary, so words are rarely cut in two. A track that is not much
+    longer than one part is a single part."""
+    total = pcm_frames(wav)
+    size = int(chunk_seconds * RATE)
+    if total <= size * 1.25:
+        return [(0, total)] if total else []
+    parts, first = [], 0
+    with open(wav, "rb") as handle:
+        while total - first > size * 1.25:
+            look = min(int(search_seconds * RATE), size // 2)
+            window_start = first + size - look
+            samples = read_samples(handle, window_start, look)
+            cut = window_start + quietest(samples, RATE // 10) + RATE // 20
+            parts.append((first, cut))
+            first = cut
+    parts.append((first, total))
+    return parts
+
+
+def write_part(wav, first, last, target):
+    """Copy samples [first, last) of `wav` into a WAV file of their own."""
+    with open(wav, "rb") as handle, wave.open(str(target), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(RATE)
+        handle.seek(HEADER + first * 2)
+        left = (last - first) * 2
+        while left > 0:
+            block = handle.read(min(left, 1 << 20))
+            if not block:
+                break
+            out.writeframes(block[:len(block) - len(block) % 2])
+            left -= len(block)
+
+
+def whisper_segments(path):
+    """[(start, end, text)] from a whisper-cli JSON file, without the lines whisper invents."""
+    data = json.loads(Path(path).read_text(errors="replace"))
     segments = []
     for item in data.get("transcription", []):
-        text = item["text"].strip()
+        text = item.get("text", "").strip()
         if text and not HALLUCINATIONS.match(text):
             offsets = item["offsets"]
             segments.append((offsets["from"] / 1000, offsets["to"] / 1000, text))
     return segments
 
 
-def summarise(transcript, config, context=""):
+def run_whisper(whisper, wav, config, seconds, attempts=2):
+    """Transcribe one WAV file; returns the path of whisper's JSON output. A failed run is
+    tried again once, then without the voice detector (the most common cause of a crash),
+    and gives up with whisper's own last words."""
+    prefix = Path(wav).parent / Path(wav).stem
+    output = prefix.parent / (prefix.name + ".json")
+    base = [
+        whisper, "-m", str(Path(config["whisperModel"]).expanduser()), "-f", str(wav),
+        "-l", config["language"], "-oj", "-of", str(prefix), "-np",
+        "--max-context", "0", "--suppress-nst",
+    ]
+    if config["initialPrompt"].strip(" ,"):
+        base += ["--prompt", config["initialPrompt"].strip(" ,")]
+    vad = not model_problem(config, "vadModel")
+    timeout = max(600, 4 * seconds)   # whisper on Apple silicon runs many times faster than real time
+    reason = ""
+    for attempt in range(attempts):
+        command = base + (["--vad", "--vad-model", str(Path(config["vadModel"]).expanduser())] if vad else [])
+        output.unlink(missing_ok=True)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout)
+            if result.returncode == 0 and output.exists():
+                return output
+            reason = (result.stderr.strip() or f"exit code {result.returncode}")[-400:]
+        except subprocess.TimeoutExpired:
+            reason = f"no answer after {timeout // 60} minutes"
+        except OSError as error:
+            reason = str(error)
+        print(f"whisper-cli failed on {Path(wav).name} (try {attempt + 1} of {attempts}): {reason}", flush=True)
+        vad = False
+    raise RuntimeError(f"whisper-cli failed on {Path(wav).name}: {reason}")
+
+
+def transcribe(wav, config, chunk_seconds=CHUNK_SECONDS):
+    """Run whisper.cpp on one track and return [(start_seconds, end_seconds, text)].
+
+    Long tracks go in parts (see chunk_plan). Each part's result is kept next to the audio
+    until the whole track is done, so a second run after a failure starts where it stopped."""
+    whisper = find_whisper()
+    if not whisper:
+        raise RuntimeError("whisper-cli is not installed. Run: brew install whisper-cpp")
+    problem = model_problem(config, "whisperModel")
+    if problem:
+        raise RuntimeError(problem)
+    wav = Path(wav)
+    parts = chunk_plan(wav, chunk_seconds)
+    if len(parts) <= 1:
+        output = run_whisper(whisper, wav, config, pcm_frames(wav) / RATE)
+        try:
+            return whisper_segments(output)
+        finally:
+            output.unlink(missing_ok=True)
+    segments, made = [], []
+    for number, (first, last) in enumerate(parts, 1):
+        part = wav.with_name(f"{wav.stem}-part{number:03d}.wav")
+        done = part.with_suffix(".json")
+        try:
+            found = whisper_segments(done) if done.exists() else None
+        except (ValueError, KeyError, TypeError):   # cut off while being written: do it again
+            found = None
+        if found is None:
+            print(f"{wav.name}: part {number} of {len(parts)}", flush=True)
+            write_part(wav, first, last, part)
+            try:
+                run_whisper(whisper, part, config, (last - first) / RATE)
+            finally:
+                part.unlink(missing_ok=True)
+            found = whisper_segments(done)
+        made.append(done)
+        offset = first / RATE
+        segments += [(round(start + offset, 2), round(end + offset, 2), text) for start, end, text in found]
+    for path in made:
+        path.unlink(missing_ok=True)
+    return segments
+
+
+def find_claude():
+    """Path of the Claude CLI, or None."""
+    found = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+    return found if Path(found).exists() else None
+
+
+# Answers from the Claude CLI that another try will not fix.
+SIGNED_OUT = re.compile(r"not logged in|logged out|/login|log in again|invalid api key|credit balance", re.IGNORECASE)
+
+
+def summarise(transcript, config, context="", attempts=2, wait=10):
     """Ask the Claude CLI for meeting notes. Returns (title, notes), or None when it is
-    unavailable or fails, so that a transcript is never lost because of the summary."""
-    claude = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
-    if not Path(claude).exists():
+    unavailable or fails, so that a transcript is never lost because of the summary.
+    A failure that looks passing (a timeout, a network error) is tried once more."""
+    claude = find_claude()
+    if not claude:
         record_health("summary", False, "the Claude CLI is not installed")
         return None
     prompt = SUMMARY_PROMPT.format(me=config["myName"], others=config["othersName"])
@@ -147,27 +339,38 @@ def summarise(transcript, config, context=""):
     # The CLI finds its sign-in through the user name, which a launch agent may not set.
     user = pwd.getpwuid(os.getuid()).pw_name
     environment = {**os.environ, "USER": user, "LOGNAME": user, "HOME": str(Path.home())}
-    try:
-        result = subprocess.run(
-            command, input=transcript, capture_output=True, text=True, timeout=600,
-            cwd=SUPPORT, env=environment,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        record_health("summary", False, str(error) or "the Claude CLI did not answer in time")
-        return None
-    text = result.stdout.strip()
-    title = ""
+    reason = ""
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(wait)
+        try:
+            result = subprocess.run(
+                command, input=transcript, capture_output=True, text=True, timeout=600,
+                cwd=SUPPORT if SUPPORT.is_dir() else None, env=environment,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            reason = str(error) or "the Claude CLI did not answer in time"
+            continue
+        parsed = parse_summary(result.stdout)
+        if result.returncode == 0 and parsed:
+            record_health("summary", True)
+            return parsed
+        reason = (result.stdout.strip() or result.stderr.strip() or f"exit code {result.returncode}")[-200:]
+        if SIGNED_OUT.search(reason):
+            break
+    print(f"summary failed: {reason}", flush=True)
+    record_health("summary", False, reason)
+    return None
+
+
+def parse_summary(text):
+    """(title, notes) from the CLI's answer, or None when it is not notes at all."""
+    text, title = text.strip(), ""
     if text.startswith("TITLE:"):
         first, _, text = text.partition("\n")
         title = " ".join(first[6:].replace('"', "").split())[:100]
         text = text.strip()
-    if result.returncode != 0 or not text.startswith("#"):
-        reason = (text or result.stderr.strip())[-200:]
-        print(f"summary failed: {reason}", flush=True)
-        record_health("summary", False, reason)
-        return None
-    record_health("summary", True)
-    return title, text
+    return (title, text) if text.startswith("#") else None
 
 
 def normalise(text):
@@ -362,11 +565,27 @@ def retry_summaries(config, limit=5):
         text = f"{text[:first]}## Notes\n\n{result[1]}\n\n## Transcript\n\n{text[first:]}"
         if result[0] and "\ntitle: " not in text.split("\n# ", 1)[0]:
             text = text.replace("---\n", f"---\ntitle: {json.dumps(result[0], ensure_ascii=False)}\n", 1)
-        path.write_text(text)
+        write_atomic(path, text)
         done.append(path.name)
     if done:
         status = publish(config["transcriptsDir"], f"Add notes to {len(done)} transcript(s)", config["pushToGitHub"])
         print(f"notes added later to {', '.join(done)} ({status})", flush=True)
+
+
+def transcript_path(folder, start, name, recording):
+    """YYYY/YYYY-MM-DD_HHMM_slug.md inside `folder`. Two meetings that start in the same
+    minute with the same name get -2, -3, ...; the same recording processed again keeps
+    its own file."""
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-").lower()[:50].strip("-") or "meeting"
+    stem = f"{start:%Y-%m-%d_%H%M}_{slug}"
+    for number in range(1, 1000):
+        target = Path(folder) / f"{start:%Y}" / (stem + (f"-{number}" if number > 1 else "") + ".md")
+        if not target.exists():
+            return target
+        head = target.read_text(errors="replace").split("\n# ", 1)[0]
+        if f"\nrecording: {recording}\n" in head + "\n":
+            return target
+    raise RuntimeError(f"too many transcripts named {stem}")
 
 
 def process(directory, config):
@@ -377,21 +596,24 @@ def process(directory, config):
     attendees = [a for a in calendar.get("attendees", []) if isinstance(a, str)]
     if attendees:  # spell the people in this meeting correctly
         config = {**config, "initialPrompt": ", ".join([config["initialPrompt"].strip(" ,"), *attendees]).strip(" ,")}
-    tracks, problems = {}, []
+    tracks, problems, tried, reason = {}, [], 0, ""
     for name, peak_key in (("system", "peak_system"), ("mic", "peak_mic")):
         wav = directory / f"{name}.wav"
         silent = meta.get(peak_key, 1) < SILENT_PEAK
         tracks[name] = []
         if silent or not wav.exists():
             continue
+        tried += 1
         try:
             tracks[name] = transcribe(wav, config)
         except Exception as error:  # one unreadable track must not lose the other
             problems.append(f"the {'other side' if name == 'system' else 'microphone'} could not be transcribed")
             reason = str(error)
             print(f"{name} track failed: {error}", flush=True)
-    if len(problems) == 2:
-        raise RuntimeError(f"{reason[:200]} (audio kept for another try)")
+    if tried and len(problems) == tried:
+        # Nothing was transcribed because of a fault, not because nobody spoke: keep the
+        # audio (no "done" marker) so that it is tried again once the fault is fixed.
+        raise RuntimeError(f"{reason[:300]} (audio kept for another try)")
 
     mine = drop_echo(tracks["mic"], tracks["system"])
     try:
@@ -460,11 +682,10 @@ def process(directory, config):
     body += spoken
 
     folder = Path(config["transcriptsDir"])
-    slug = re.sub(r"[^A-Za-z0-9]+", "-", event or app).strip("-").lower()[:50].strip("-") or "meeting"
-    relative = Path(f"{start:%Y}") / f"{start:%Y-%m-%d_%H%M}_{slug}.md"
-    target = folder / relative
+    target = transcript_path(folder, start, event or app, directory.name)
+    relative = target.relative_to(folder)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("\n".join(body))
+    write_atomic(target, "\n".join(body))
 
     status = publish(folder, f"Transcript: {title}", config["pushToGitHub"])
     if tracks["system"] and (directory / "ui.jsonl").exists() and not named:
@@ -515,6 +736,8 @@ def recover(directory):
 def purge_audio(config):
     """Delete transcribed recordings older than keepAudioDays; with 0, every transcribed one.
     Recordings that failed to transcribe have no "done" marker and are always kept."""
+    if not RECORDINGS.is_dir():
+        return
     limit = time.time() - config["keepAudioDays"] * 86400 + 1
     for directory in RECORDINGS.iterdir():
         marker = directory / "done"
@@ -523,32 +746,73 @@ def purge_audio(config):
             shutil.rmtree(directory, ignore_errors=True)
 
 
-def main():
-    if len(sys.argv) != 2:
+def check(config):
+    """[(ok, what, how to fix)] for everything a transcript needs, for --check."""
+    whisper = find_whisper()
+    results = [(bool(whisper), f"whisper-cli ({whisper or 'not found'})", "brew install whisper-cpp")]
+    for key, what in (("whisperModel", "speech model"), ("vadModel", "voice detector model")):
+        path = Path(config[key]).expanduser()
+        problem = model_problem(config, key)
+        state = "not downloaded" if not path.exists() else "download cut off" if problem else str(path)
+        results.append((not problem, f"{what} {path.name} ({state})", "./setup.sh"))
+    folder = Path(config["transcriptsDir"])
+    existing = next((p for p in [folder, *folder.parents] if p.exists()), None)
+    writable = existing is not None and os.access(existing, os.W_OK)
+    results.append((writable, f"transcripts folder ({folder})", "make it writable, or change transcriptsDir"))
+    if config["summarize"]:
+        claude = find_claude()
+        results.append((bool(claude), f"Claude CLI for notes ({claude or 'not found'})",
+                        "install Claude Code and run: claude auth login (or set summarize to false)"))
+    return results
+
+
+def pending_recordings(skip_active=True):
+    """Finish cut-off recordings, then list every recording with no transcript yet.
+    With skip_active, a recording whose audio changed in the last minute is left alone: it
+    may still be going. The app passes --recover at launch, when it cannot be recording."""
+    if not RECORDINGS.is_dir():
+        return []
+    for directory in sorted(RECORDINGS.iterdir()):
+        wavs = list(directory.glob("*.wav")) if directory.is_dir() else []
+        if (directory / "meta.json").exists() or not (directory / "start.json").exists():
+            continue
+        if skip_active and wavs and time.time() - max(w.stat().st_mtime for w in wavs) < 60:
+            continue
+        try:
+            if not recover(directory):
+                shutil.rmtree(directory, ignore_errors=True)
+            else:
+                print(f"recovered interrupted recording {directory.name}", flush=True)
+        except Exception as error:
+            print(f"{directory.name}: could not recover: {error}", flush=True)
+    return sorted(
+        d for d in RECORDINGS.iterdir()
+        if (d / "meta.json").exists() and not (d / "done").exists()
+    )
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
         sys.exit(__doc__)
-    config = load_config()
-    if sys.argv[1] in ("--pending", "--recover"):
-        # Cut-off recordings: started, never finished, and not being written right now.
-        for directory in sorted(RECORDINGS.iterdir()):
-            wavs = list(directory.glob("*.wav")) if directory.is_dir() else []
-            if (directory / "meta.json").exists() or not (directory / "start.json").exists():
-                continue
-            # --recover is what the app passes at launch, when it cannot be recording.
-            if sys.argv[1] == "--pending" and wavs and time.time() - max(w.stat().st_mtime for w in wavs) < 60:
-                continue
-            try:
-                if not recover(directory):
-                    shutil.rmtree(directory, ignore_errors=True)
-                else:
-                    print(f"recovered interrupted recording {directory.name}", flush=True)
-            except Exception as error:
-                print(f"{directory.name}: could not recover: {error}", flush=True)
-        todo = sorted(
-            d for d in RECORDINGS.iterdir()
-            if (d / "meta.json").exists() and not (d / "done").exists()
-        )
+    try:
+        config = load_config()
+    except ConfigError as error:
+        sys.exit(f"error: {error}")
+    if argv[0] == "--check":
+        results = check(config)
+        for ok, what, fix in results:
+            print(f"  {'ok' if ok else 'missing':8} {what}" + ("" if ok else f"\n           fix: {fix}"))
+        sys.exit(0 if all(ok for ok, _, _ in results) else 1)
+    if argv[0] in ("--pending", "--recover"):
+        todo = pending_recordings(skip_active=argv[0] == "--pending")
+        if not todo and argv[0] == "--pending":
+            print("nothing to transcribe", flush=True)
     else:
-        todo = [Path(sys.argv[1])]
+        directory = Path(argv[0]).expanduser()
+        if not (directory / "meta.json").exists():
+            sys.exit(f"error: {directory} is not a finished recording (it has no meta.json)")
+        todo = [directory]
     failed = False
     for directory in todo:
         # "failed" tells the dashboard that this one is waiting for a fix, not being written up.

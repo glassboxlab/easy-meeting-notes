@@ -8,11 +8,41 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.9 is the python3 of the Xcode Command Line Tools, which most Macs run this with.
+        python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
       - name: Tests
-        run: python3 -m unittest discover -s tests
-      - name: Build the app
-        run: swiftc -O -swift-version 5 -o /tmp/MeetingTranscriber app/main.swift
+        run: python -m unittest discover -s tests -v
+      - name: Demo dashboard answers
+        run: |
+          python dashboard.py --demo --port 8399 &
+          for i in $(seq 20); do curl -sf http://localhost:8399/api/meetings > meetings.json && break; sleep 0.5; done
+          python -c "import json; m = json.load(open('meetings.json')); assert len(m) >= 4, m; print(len(m), 'demo meetings')"
+          curl -sf "http://localhost:8399/api/export/actions.csv" | head -3
+
+  lint:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python (ruff)
+        run: pipx run ruff check .
+      - name: Page script (node --check)
+        run: |
+          python3 -c "import re; html = open('dashboard.html').read(); open('page.js', 'w').write(re.findall(r'<script>(.*?)</script>', html, re.S)[-1])"
+          node --check page.js
       - name: Scripts parse
         run: for f in setup.sh install.sh install_dashboard.sh uninstall.sh; do zsh -n "$f"; done
+      - name: Build the app
+        run: swiftc -O -swift-version 5 -o "$RUNNER_TEMP/MeetingTranscriber" app/main.swift
+      - name: Install dry run on a clean account
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" ./setup.sh --check || true
+          HOME="$RUNNER_TEMP/home" ./setup.sh --dry-run

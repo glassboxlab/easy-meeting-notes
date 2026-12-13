@@ -14,17 +14,25 @@ Markdown file with a summary, decisions, action items and the full transcript. I
 with Zoom, Teams, Google Meet, FaceTime, Slack huddles, WeChat and anything else that
 uses the microphone.
 
+**Try the dashboard first**, with made-up meetings and nothing installed (it needs only
+`python3`):
+
+```sh
+git clone https://github.com/glassboxlab/easy-meeting-notes.git && cd easy-meeting-notes
+python3 dashboard.py --demo        # then open http://localhost:8377
+```
+
 **Beta.** It is used daily by its author on one Mac. See [Limits](#limits) for what has
 not been tried yet, and please open an issue when something breaks.
 
 - **No bot joins the meeting.** It records your Mac's own audio: the system sound (the
   other participants) and your microphone (you).
-- **Audio never leaves the Mac.** Transcription is local, and the audio is deleted as soon
-  as the transcript is saved.
+- **Audio never leaves the Mac.** Transcription is local, and by default the audio is
+  deleted as soon as the transcript is saved.
 - **Plain Markdown files** in a folder you choose, with an optional git history and an
   optional push to a private repository of your own.
-- **A local dashboard** with search, a to-do list across meetings, speaker renaming and
-  playback from any line.
+- **A local dashboard** with search, a to-do list across meetings, export (Markdown, plain
+  text, CSV of action items), speaker renaming and playback from any line.
 - **Speaker names** in Zoom, read from the meeting window, and meeting titles from your
   calendar.
 
@@ -74,29 +82,43 @@ What leaves your Mac:
 ## Requirements
 
 - macOS 14.4 or later (Apple silicon recommended for transcription speed)
-- Xcode Command Line Tools (`xcode-select --install`), for `swiftc` and `git`
+- Xcode Command Line Tools (`xcode-select --install`), for `swiftc`, `git` and `python3`
 - [Homebrew](https://brew.sh), for `whisper-cpp`
-- Python 3 (standard library only)
+- Python 3.9 or later, standard library only (the Command Line Tools' `python3` is enough)
+- About 2 GB of free disk space for the speech models
 - Optional: [Claude Code](https://claude.com/claude-code) signed in (`claude auth login`),
   for the notes above each transcript
 
 ## Install
 
 ```sh
-git clone https://github.com/glassboxlab/easy-meeting-notes.git && cd easy-meeting-notes && ./setup.sh
+git clone https://github.com/glassboxlab/easy-meeting-notes.git && cd easy-meeting-notes
+./setup.sh
 ```
 
-It installs from source: there is no app to download yet. `setup.sh` installs
-`whisper-cpp` with Homebrew, downloads the two speech models (about 1.6 GB), builds the
-menu bar app and starts the dashboard at <http://localhost:8377>. It can be run again at
-any time and only does what is missing. To do the steps yourself, read the script; it is
-short.
+It installs from source: there is no app to download yet. `setup.sh` checks the Mac
+first and stops with the fix when something is missing (macOS version, Xcode Command
+Line Tools, Homebrew, disk space). Then it
 
-`install.sh` builds `MeetingTranscriber.app` into
-`~/Applications` and starts it at login. On first launch macOS asks for Microphone,
-System Audio Recording, Accessibility (to read speaker names from the meeting window)
-and Calendar (to title meetings). Keep the cloned folder where it is: the app runs
-`process_meeting.py` from it. If you move it, run `./install.sh` again.
+1. installs `whisper-cpp` with Homebrew, if `whisper-cli` is not there yet;
+2. downloads the two speech models (about 1.6 GB) and checks each against its SHA-256;
+   an interrupted download resumes where it stopped when you run `./setup.sh` again;
+3. builds the menu bar app with `install.sh`, puts it in `~/Applications` and starts it
+   at login;
+4. starts the dashboard at <http://localhost:8377> with `install_dashboard.sh`, and waits
+   until it answers.
+
+Running it again only downloads what is missing, and rebuilds and restarts the rest.
+
+```sh
+./setup.sh --check     # what is installed and what is missing; changes nothing
+./setup.sh --dry-run   # every change it would make; changes nothing
+```
+
+On first launch macOS asks for Microphone, System Audio Recording, Accessibility (to
+read speaker names from the meeting window) and Calendar (to title meetings). Keep the
+cloned folder where it is: the app runs `process_meeting.py` from it. If you move it,
+run `./setup.sh` again.
 
 **Keeping permissions across updates.** macOS forgets the permissions of an app whose
 signature changes, which happens on every rebuild unless the app is signed with a fixed
@@ -107,11 +129,13 @@ there.
 
 ## How it works
 
-1. The app watches for another app opening the microphone. Within about two seconds a
+1. The app checks once a second which other apps are using the microphone. Once one has
+   held it for `startDelaySeconds` (1 second by default), so within about two seconds, a
    small panel in the top right corner announces the meeting and asks you to get
-   everyone's consent. "Copy notice" copies a message for the meeting chat, "All agreed:
-   record" starts recording and "Don't record" leaves that meeting alone. With no answer
-   for 30 seconds the panel closes and that meeting is not recorded.
+   everyone's consent. (Zoom, Teams, Webex and Tencent Meeting are also noticed when
+   they only play call audio, after about 4 seconds.) "Copy notice" copies a message for
+   the meeting chat, "All agreed: record" starts recording and "Don't record" leaves that
+   meeting alone. With no answer for 30 seconds the panel closes and that meeting is not recorded.
 2. Recording stops 45 seconds after the call's audio is gone. In Zoom, Teams, Webex and
    Tencent Meeting a call counts as running while the app plays audio, so muting
    yourself does not end the recording; while you are muted your microphone is not
@@ -119,6 +143,23 @@ there.
 3. `process_meeting.py` transcribes both tracks with `whisper-cli` (large-v3-turbo),
    merges them by time into `YYYY/YYYY-MM-DD_HHMM_title.md` in your transcripts folder,
    and asks `claude -p` for notes to put on top.
+
+```
+ menu bar app (app/main.swift)        process_meeting.py                  dashboard.py
+ ─────────────────────────────        ──────────────────                  ────────────
+ microphone + system audio    ──►     whisper-cli on each track   ──►     reads and edits
+ 16 kHz WAV, meta.json,               merge by time, speaker names        the Markdown files
+ speaker clues (ui.jsonl)             notes from claude -p (optional)     http://localhost:8377
+ in ~/Library/Application             Markdown file, git commit
+ Support/MeetingTranscriber           audio deleted when done
+```
+
+Long recordings are transcribed in parts of about 20 minutes, each cut at the quietest
+moment near its end, so memory use does not grow with the length of the meeting. Parts
+already transcribed are kept next to the audio until the track is done, so a retry after
+a failure does not redo them. A failed `whisper-cli` run is tried again, the second time
+without the voice detector. A failed note-writing run is tried again once, unless Claude
+is signed out.
 
 While recording, a red bar at the top of the screen shows the time recorded with **Pause**
 and **Stop** (macOS is asked to keep it out of screen sharing). The **×** hides it for that
@@ -150,21 +191,27 @@ gh repo create my-meeting-notes --private --source . --push
 
 ## Dashboard
 
-<http://localhost:8377>, on this Mac only.
+<http://localhost:8377>, on this Mac only. `python3 dashboard.py --demo` shows the same
+page with made-up meetings from a temporary folder; it never reads or changes your own
+notes or settings. Use `--port` to run it next to the installed one.
 
 - **Status card**: Ready, Recording (with a timer) or Writing up, with a Record/Stop
   button.
 - **Meetings**: by month, with full-text search (`/` focuses search, arrow keys move
-  through the list).
+  through the list). A meeting matches when it contains every word you type; put an
+  exact phrase in quotes.
 - **In a meeting**: rename it, rename a speaker on every line, copy the notes or the
-  transcript, write notes for a meeting that has none, show the file in Finder, or
-  delete it.
+  transcript, write notes for a meeting that has none, export it as Markdown or plain
+  text, show the file in Finder, or delete it.
 - **Play from here**: click a time in a transcript to hear 30 seconds from that point,
   while the audio is kept (only if `keepAudioDays` is above 0).
 - **To do**: every open action item across meetings, with due dates first; ticking one
-  edits the file. "Only mine" shows yours, then items with no owner.
-- **Warnings**: when the Claude sign-in is about to end or has ended, when the last
-  notes could not be written, or when changes are waiting to be pushed.
+  edits the file. "Only mine" shows yours, then items with no owner. **Export CSV**
+  downloads the list (due date, owner, task, meeting) for a spreadsheet.
+- **Warnings**: when transcription cannot work yet (no `whisper-cli` or speech model),
+  when the settings file is broken, when the Claude sign-in is about to end or has
+  ended, when the last notes could not be written, or when changes are waiting to be
+  pushed.
 - **Settings**: everything in the table below that people usually change.
 
 ## Speaker names
@@ -204,6 +251,7 @@ the dashboard.
 | `startDelaySeconds` | `1` | Microphone must be busy this long before a meeting is noticed |
 | `stopGraceSeconds` | `45` | Call audio must be gone this long before stopping |
 | `minMeetingSeconds` | `60` | Shorter recordings are discarded (only when `askBeforeRecording` is `false`) |
+| `maxMeetingSeconds` | `28800` | A recording stops after this long (8 hours) |
 | `ignoreBundleIDs` | `[]` | Apps that use the microphone but are not meetings, e.g. a dictation tool. The log shows the bundle id of whatever triggered a recording |
 | `language` | `"auto"` | `"en"`, `"zh"`, ... to force a language |
 | `initialPrompt` | `""` | Names and jargon to spell correctly |
@@ -215,6 +263,7 @@ the dashboard.
 | `summarize` | `true` | Put notes above the transcript, written by the `claude` CLI. This sends the transcript text to Anthropic |
 | `summaryModel` | `"sonnet"` | Model passed to `claude --model` |
 | `trustedOrigins` | `[]` | Other local pages that may read meetings and tick action items through the dashboard |
+| `whisperModel`, `vadModel` | the two files `setup.sh` downloads | Paths of other whisper.cpp model files, for example a smaller, faster one |
 
 ## Commands
 
@@ -223,7 +272,8 @@ the dashboard.
 ~/Applications/MeetingTranscriber.app/Contents/MacOS/MeetingTranscriber --stop
 ~/Applications/MeetingTranscriber.app/Contents/MacOS/MeetingTranscriber --pause   # or --resume
 python3 process_meeting.py --pending          # transcribe anything left over
-python3 -m unittest discover -s tests         # tests; they use no audio, network or Claude
+python3 process_meeting.py --check            # what transcription needs, and what is missing
+python3 dashboard.py --demo --port 8400       # the dashboard with made-up meetings
 ```
 
 Recordings and `app.log` are in `~/Library/Application Support/MeetingTranscriber/`.
@@ -235,20 +285,45 @@ Recordings and `app.log` are in `~/Library/Application Support/MeetingTranscribe
 ```
 
 It removes the app, the dashboard service, settings, models and kept audio. Your notes
-folder is not touched.
+folder is not touched. If some recordings have not been transcribed yet, it says so and
+asks first.
 
 ## Updating
 
 ```sh
-cd easy-meeting-notes && git pull && ./install.sh
+cd easy-meeting-notes && git pull && ./setup.sh
 ```
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests         # a few seconds
+```
+
+The tests use no audio hardware, network, speech model or Claude: a small script stands
+in for `whisper-cli`, and the dashboard tests talk to a real HTTP server running on the
+demo meetings. Python code is standard library only and runs on Python 3.9 (the
+`python3` of the Command Line Tools) and later. CI runs the tests on 3.9 and 3.13, lints
+with ruff, checks the page's JavaScript and the shell scripts, builds the app, and runs
+`./setup.sh --dry-run` on a clean account.
+
+| Path | What it is |
+| --- | --- |
+| `app/main.swift` | The menu bar app: meeting detection, consent prompt, recording, speaker clues |
+| `process_meeting.py` | Recording to Markdown: transcription, merging, speaker names, notes, git |
+| `dashboard.py`, `dashboard.html` | The local web dashboard (one file each, no build step) |
+| `demo/` | Made-up meetings for `dashboard.py --demo` |
+| `setup.sh` | Checks, downloads, and runs `install.sh` and `install_dashboard.sh` |
 
 ## When something fails
 
 Each step is optional except the transcript itself:
 
 - `whisper-cli` or the speech model is missing: the dashboard says so, the audio is kept,
-  and it is transcribed once `./setup.sh` has been run.
+  and it is transcribed once `./setup.sh` has been run (or with
+  `python3 process_meeting.py --pending`).
+- `whisper-cli` crashes or hangs: it is tried again; if it still fails, the audio is kept
+  and the dashboard shows whisper's error.
 - Speaker names unavailable: lines stay "Others".
 - One audio track unreadable: the other is transcribed and the file says what is missing.
 - Notes unavailable (no `claude`, or the sign-in expired): the transcript is saved
